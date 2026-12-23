@@ -8,7 +8,15 @@ const UPPER_LEG_LEN = 0.43;
 const LOWER_LEG_LEN = 0.42;
 const UPPER_ARM_LEN = 0.31;
 const LOWER_ARM_LEN = 0.30;
-const DOWN_AXIS = new THREE.Vector3(0, -1, 0);
+const LATHE_SEGMENTS = 14;
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
 
 /**
  * Generates a glossy carbon-white-yellow twin-tip kiteboard deck texture.
@@ -180,6 +188,27 @@ function createTwinTipGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * Creates a smooth sculpted LatheGeometry from [y, radius] profile stations
+ * (ordered bottom-to-top so normals point outward), with optional elliptical X/Z scaling.
+ */
+function createSculptedLathe(
+  profile: ReadonlyArray<readonly [number, number]>,
+  segments = LATHE_SEGMENTS,
+  scaleX = 1,
+  scaleZ = 1,
+  phiStart = 0,
+  phiLength = Math.PI * 2,
+): THREE.LatheGeometry {
+  const pts = profile.map(([y, r]) => new THREE.Vector2(Math.max(0.0005, r), y));
+  const geo = new THREE.LatheGeometry(pts, segments, phiStart, phiLength);
+  if (scaleX !== 1 || scaleZ !== 1) {
+    geo.scale(scaleX, 1, scaleZ);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
  * Analytic 2-bone IK solver: computes the intermediate joint (elbow or knee)
  * given root A, target B, segment lengths L1, L2, and a pole hint direction.
  */
@@ -195,8 +224,8 @@ function solveTwoBoneIK(
 ): void {
   tmpDir.subVectors(target, root);
   const rawDist = tmpDir.length();
-  const minDist = Math.abs(len1 - len2) + 0.02;
-  const maxDist = len1 + len2 - 0.008;
+  const minDist = Math.abs(len1 - len2) + 0.025;
+  const maxDist = len1 + len2 - 0.006;
   const dist = Math.max(minDist, Math.min(maxDist, rawDist));
 
   if (rawDist > 1e-5) {
@@ -234,6 +263,7 @@ export class RiderMesh {
   private readonly pelvis: THREE.Group;
   private readonly torso: THREE.Group;
   private readonly head: THREE.Group;
+  private readonly hairGroup: THREE.Group;
 
   private readonly leftUpperLeg: THREE.Group;
   private readonly leftLowerLeg: THREE.Group;
@@ -256,7 +286,14 @@ export class RiderMesh {
   private readonly disposableGeometries: THREE.BufferGeometry[] = [];
   private readonly disposableMaterials: THREE.Material[] = [];
 
-  // Scratch vectors for zero-GC updates
+  // Smooth procedural animation states
+  private lastTime = -1;
+  private oneHandBlend = 0;
+  private airborneBlend = 0;
+  private grabBlend = 0;
+  private lastGrab: RiderState['grab'] = 'none';
+
+  // Scratch vectors & basis matrices for zero-GC updates
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
   private readonly tmpVecC = new THREE.Vector3();
@@ -264,8 +301,10 @@ export class RiderMesh {
   private readonly tmpBend = new THREE.Vector3();
   private readonly tmpBarLeft = new THREE.Vector3();
   private readonly tmpBarRight = new THREE.Vector3();
+  private readonly tmpBarCenter = new THREE.Vector3();
   private readonly tmpTargetLeft = new THREE.Vector3();
   private readonly tmpTargetRight = new THREE.Vector3();
+  private readonly tmpOneHandTarget = new THREE.Vector3();
   private readonly tmpPole = new THREE.Vector3();
   private readonly tmpShoulderL = new THREE.Vector3();
   private readonly tmpShoulderR = new THREE.Vector3();
@@ -273,12 +312,16 @@ export class RiderMesh {
   private readonly tmpHipR = new THREE.Vector3();
   private readonly tmpFootL = new THREE.Vector3();
   private readonly tmpFootR = new THREE.Vector3();
+  private readonly tmpBasisX = new THREE.Vector3();
+  private readonly tmpBasisY = new THREE.Vector3();
+  private readonly tmpBasisZ = new THREE.Vector3();
+  private readonly tmpBasisMat = new THREE.Matrix4();
 
   constructor() {
     this.group = new THREE.Group();
     this.group.name = 'RiderSystem';
 
-    // Pivot centered near rider COM (~0.75m above board) for clean airborne spins/rolls
+    // Pivot centered near rider COM (~0.72m above board) for clean airborne spins/rolls
     this.airSpinPivot = new THREE.Group();
     this.airSpinPivot.position.set(0, 0.72, 0);
     this.group.add(this.airSpinPivot);
@@ -295,202 +338,509 @@ export class RiderMesh {
     this.riderGroup.name = 'ArticulatedRider';
     this.boardGroup.add(this.riderGroup);
 
-    // Materials
+    // Pro Surf / Big Air Materials
     const wetsuitMat = new THREE.MeshPhysicalMaterial({
-      color: 0x181b20,
-      roughness: 0.34,
+      color: 0x15181e,
+      roughness: 0.36,
       metalness: 0.04,
       clearcoat: 0.28,
-      clearcoatRoughness: 0.32,
+      clearcoatRoughness: 0.34,
     });
-    const accentSlateMat = new THREE.MeshStandardMaterial({
-      color: 0x2a303a,
-      roughness: 0.55,
+    const seamPanelMat = new THREE.MeshPhysicalMaterial({
+      color: 0x262c36,
+      roughness: 0.48,
       metalness: 0.05,
+      clearcoat: 0.14,
+      clearcoatRoughness: 0.42,
     });
-    const harnessMat = new THREE.MeshStandardMaterial({
-      color: 0x12151a,
-      roughness: 0.45,
-      metalness: 0.15,
+    const boardshortsMat = new THREE.MeshStandardMaterial({
+      color: 0x1b2b36,
+      roughness: 0.72,
+      metalness: 0.02,
+    });
+    const carbonHarnessMat = new THREE.MeshPhysicalMaterial({
+      color: 0x101318,
+      roughness: 0.24,
+      metalness: 0.22,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.2,
+    });
+    const webbingMat = new THREE.MeshStandardMaterial({
+      color: 0x1c2028,
+      roughness: 0.84,
+      metalness: 0.04,
     });
     const steelMat = new THREE.MeshStandardMaterial({
-      color: 0xd6dce4,
-      roughness: 0.22,
-      metalness: 0.88,
+      color: 0xd8dfe8,
+      roughness: 0.2,
+      metalness: 0.9,
     });
     const yellowTrimMat = new THREE.MeshStandardMaterial({
       color: 0xffd200,
-      roughness: 0.38,
+      roughness: 0.36,
       metalness: 0.05,
-    });
-    const helmetMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf1f4f8,
-      roughness: 0.22,
-      metalness: 0.05,
-      clearcoat: 0.65,
-    });
-    const visorMat = new THREE.MeshPhysicalMaterial({
-      color: 0x0e141c,
-      roughness: 0.08,
-      metalness: 0.5,
-      clearcoat: 0.9,
     });
     const skinMat = new THREE.MeshStandardMaterial({
-      color: 0xd8a888,
-      roughness: 0.58,
+      color: 0xc9926b,
+      roughness: 0.52,
       metalness: 0.02,
     });
+    const hairDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x3b281a,
+      roughness: 0.78,
+      metalness: 0.02,
+    });
+    const hairSunMat = new THREE.MeshStandardMaterial({
+      color: 0x5c422a,
+      roughness: 0.76,
+      metalness: 0.02,
+    });
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0x101216,
+      roughness: 0.32,
+      metalness: 0.18,
+    });
+    const lensMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0d2530,
+      roughness: 0.06,
+      metalness: 0.62,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      iridescence: 0.85,
+      iridescenceIOR: 1.4,
+    });
+    const bootieMat = new THREE.MeshStandardMaterial({
+      color: 0x12151b,
+      roughness: 0.58,
+      metalness: 0.03,
+    });
+    const soleMat = new THREE.MeshStandardMaterial({
+      color: 0x2a303a,
+      roughness: 0.85,
+      metalness: 0.02,
+    });
+
     this.disposableMaterials.push(
       wetsuitMat,
-      accentSlateMat,
-      harnessMat,
+      seamPanelMat,
+      boardshortsMat,
+      carbonHarnessMat,
+      webbingMat,
       steelMat,
       yellowTrimMat,
-      helmetMat,
-      visorMat,
       skinMat,
+      hairDarkMat,
+      hairSunMat,
+      frameMat,
+      lensMat,
+      bootieMat,
+      soleMat,
     );
 
-    // Pelvis + Waist Harness + Spreader Bar
+    // -----------------------------------------------------------------------
+    // PELVIS + BOARDSHORTS WAIST + CARBON HARDSHELL WAIST HARNESS
+    // -----------------------------------------------------------------------
     this.pelvis = new THREE.Group();
-    this.pelvis.position.set(0, 0.86, 0);
+    this.pelvis.position.set(0, 0.68, 0);
     this.riderGroup.add(this.pelvis);
 
-    const pelvisGeo = new THREE.CapsuleGeometry(0.115, 0.12, 6, 12);
-    pelvisGeo.rotateZ(Math.PI * 0.5);
-    this.disposableGeometries.push(pelvisGeo);
-    const pelvisMesh = new THREE.Mesh(pelvisGeo, wetsuitMat);
-    pelvisMesh.castShadow = true;
-    this.pelvis.add(pelvisMesh);
+    // Sculpted athletic pelvis / boardshorts seat (oval cross-section)
+    const shortsHipGeo = createSculptedLathe(
+      [
+        [-0.085, 0.04],
+        [-0.072, 0.125],
+        [-0.035, 0.146],
+        [0.015, 0.148],
+        [0.055, 0.136],
+        [0.075, 0.128],
+      ],
+      16,
+      1.18,
+      0.86,
+    );
+    this.disposableGeometries.push(shortsHipGeo);
+    const shortsHipMesh = new THREE.Mesh(shortsHipGeo, boardshortsMat);
+    shortsHipMesh.castShadow = true;
+    this.pelvis.add(shortsHipMesh);
 
-    // Waist harness belt
-    const harnessGeo = new THREE.CylinderGeometry(0.142, 0.138, 0.15, 14);
-    this.disposableGeometries.push(harnessGeo);
-    const harnessMesh = new THREE.Mesh(harnessGeo, harnessMat);
-    harnessMesh.position.set(0, 0.06, 0);
-    this.pelvis.add(harnessMesh);
+    // Boardshorts drawcord waistband
+    const waistbandGeo = createSculptedLathe(
+      [
+        [0.052, 0.137],
+        [0.078, 0.134],
+        [0.082, 0.126],
+      ],
+      16,
+      1.17,
+      0.86,
+    );
+    this.disposableGeometries.push(waistbandGeo);
+    const waistbandMesh = new THREE.Mesh(waistbandGeo, seamPanelMat);
+    this.pelvis.add(waistbandMesh);
 
-    // Harness Core Yellow side trim
-    const trimGeo = new THREE.TorusGeometry(0.141, 0.008, 6, 18);
-    trimGeo.rotateX(Math.PI * 0.5);
-    this.disposableGeometries.push(trimGeo);
-    const trimMesh = new THREE.Mesh(trimGeo, yellowTrimMat);
-    trimMesh.position.set(0, 0.06, 0);
-    this.pelvis.add(trimMesh);
+    // Sleek Carbon Hardshell Lumbar Harness (Mystic Stealth / Ride Engine style)
+    // Wraps cleanly around back (+Z, phi = 0) and flanks (±X)
+    const carbonShellGeo = createSculptedLathe(
+      [
+        [0.045, 0.140],
+        [0.068, 0.155],
+        [0.115, 0.162],
+        [0.168, 0.156],
+        [0.195, 0.140],
+      ],
+      16,
+      1.16,
+      0.92,
+      -Math.PI * 0.66,
+      Math.PI * 1.32,
+    );
+    this.disposableGeometries.push(carbonShellGeo);
+    const carbonShellMesh = new THREE.Mesh(carbonShellGeo, carbonHarnessMat);
+    carbonShellMesh.castShadow = true;
+    this.pelvis.add(carbonShellMesh);
 
-    // Metallic spreader bar & hook facing -Z (toeside/upwind toward kite)
-    const spreaderGeo = new THREE.BoxGeometry(0.22, 0.045, 0.025);
-    this.disposableGeometries.push(spreaderGeo);
-    const spreader = new THREE.Mesh(spreaderGeo, steelMat);
-    spreader.position.set(0, 0.06, -0.145);
-    this.pelvis.add(spreader);
+    // Subtle Core Yellow accent trim along lower carbon hardshell spine
+    const harnessTrimGeo = createSculptedLathe(
+      [
+        [0.062, 0.156],
+        [0.076, 0.159],
+      ],
+      16,
+      1.16,
+      0.93,
+      -Math.PI * 0.52,
+      Math.PI * 1.04,
+    );
+    this.disposableGeometries.push(harnessTrimGeo);
+    const harnessTrimMesh = new THREE.Mesh(harnessTrimGeo, yellowTrimMat);
+    this.pelvis.add(harnessTrimMesh);
 
-    const hookGeo = new THREE.TorusGeometry(0.028, 0.007, 6, 12, Math.PI * 1.25);
+    // Matte webbing waist straps wrapping around to front spreader bar
+    const strapBeltGeo = createSculptedLathe(
+      [
+        [0.085, 0.142],
+        [0.148, 0.144],
+      ],
+      16,
+      1.15,
+      0.87,
+    );
+    this.disposableGeometries.push(strapBeltGeo);
+    const strapBeltMesh = new THREE.Mesh(strapBeltGeo, webbingMat);
+    this.pelvis.add(strapBeltMesh);
+
+    // Contoured stainless steel Spreader Bar & Forged Hook at navel (-Z)
+    const spreaderPadGeo = new THREE.BoxGeometry(0.21, 0.068, 0.022);
+    this.disposableGeometries.push(spreaderPadGeo);
+    const spreaderPad = new THREE.Mesh(spreaderPadGeo, carbonHarnessMat);
+    spreaderPad.position.set(0, 0.116, -0.125);
+    this.pelvis.add(spreaderPad);
+
+    const spreaderBarGeo = new THREE.BoxGeometry(0.19, 0.036, 0.016);
+    this.disposableGeometries.push(spreaderBarGeo);
+    const spreaderBar = new THREE.Mesh(spreaderBarGeo, steelMat);
+    spreaderBar.position.set(0, 0.116, -0.141);
+    this.pelvis.add(spreaderBar);
+
+    const hookGeo = new THREE.TorusGeometry(0.026, 0.0065, 8, 14, Math.PI * 1.28);
     this.disposableGeometries.push(hookGeo);
     const hook = new THREE.Mesh(hookGeo, steelMat);
-    hook.position.set(0, 0.06, -0.175);
+    hook.position.set(0, 0.118, -0.168);
     hook.rotation.y = Math.PI * 0.5;
+    hook.rotation.z = -0.22;
     this.pelvis.add(hook);
 
     // Hip socket anchors (attached to pelvis)
     this.leftHipAnchor = new THREE.Object3D();
-    this.leftHipAnchor.position.set(-0.11, -0.02, 0);
+    this.leftHipAnchor.position.set(-0.105, -0.025, 0);
     this.rightHipAnchor = new THREE.Object3D();
-    this.rightHipAnchor.position.set(0.11, -0.02, 0);
+    this.rightHipAnchor.position.set(0.105, -0.025, 0);
     this.pelvis.add(this.leftHipAnchor, this.rightHipAnchor);
 
-    // Torso + Impact Vest
+    // -----------------------------------------------------------------------
+    // SCULPTED ATHLETIC V-TAPER WETSUIT TORSO
+    // -----------------------------------------------------------------------
     this.torso = new THREE.Group();
-    this.torso.position.set(0, 0.12, 0);
+    this.torso.position.set(0, 0.11, 0);
     this.pelvis.add(this.torso);
 
-    const chestGeo = new THREE.CapsuleGeometry(0.145, 0.28, 8, 14);
-    this.disposableGeometries.push(chestGeo);
-    const chestMesh = new THREE.Mesh(chestGeo, wetsuitMat);
-    chestMesh.scale.set(1.18, 1.0, 0.82);
-    chestMesh.position.set(0, 0.24, 0);
-    chestMesh.castShadow = true;
-    this.torso.add(chestMesh);
+    // V-taper athletic torso: trim waist -> broad lats & pecs -> sculpted traps
+    const torsoGeo = createSculptedLathe(
+      [
+        [-0.03, 0.118],
+        [0.04, 0.120],
+        [0.12, 0.134],
+        [0.21, 0.156],
+        [0.29, 0.172],
+        [0.355, 0.174],
+        [0.395, 0.148],
+        [0.425, 0.095],
+        [0.445, 0.068],
+      ],
+      16,
+      1.24,
+      0.78,
+    );
+    this.disposableGeometries.push(torsoGeo);
+    const torsoMesh = new THREE.Mesh(torsoGeo, wetsuitMat);
+    torsoMesh.castShadow = true;
+    this.torso.add(torsoMesh);
 
-    // Segmented Impact Vest over chest
-    const vestGeo = new THREE.BoxGeometry(0.31, 0.29, 0.22);
-    this.disposableGeometries.push(vestGeo);
-    const vestMesh = new THREE.Mesh(vestGeo, accentSlateMat);
-    vestMesh.position.set(0, 0.26, 0);
-    vestMesh.castShadow = true;
-    this.torso.add(vestMesh);
+    // Sleek slate-grey ergonomic side-seam panels hugging the lats & ribs
+    for (const side of [-1, 1]) {
+      const phiCenter = side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      const sidePanelGeo = createSculptedLathe(
+        [
+          [0.03, 0.122],
+          [0.14, 0.138],
+          [0.25, 0.165],
+          [0.33, 0.175],
+        ],
+        10,
+        1.255,
+        0.79,
+        phiCenter - 0.36,
+        0.72,
+      );
+      this.disposableGeometries.push(sidePanelGeo);
+      const sidePanel = new THREE.Mesh(sidePanelGeo, seamPanelMat);
+      this.torso.add(sidePanel);
+    }
 
-    // Shoulder anchors on torso
+    // Subtle contoured chest zip panel (matte slate over pecs, no boxy vest!)
+    const chestPanelGeo = createSculptedLathe(
+      [
+        [0.19, 0.153],
+        [0.27, 0.173],
+        [0.34, 0.175],
+        [0.38, 0.156],
+      ],
+      12,
+      1.21,
+      0.81,
+      Math.PI - 0.58,
+      1.16,
+    );
+    this.disposableGeometries.push(chestPanelGeo);
+    const chestPanel = new THREE.Mesh(chestPanelGeo, seamPanelMat);
+    this.torso.add(chestPanel);
+
+    // Shoulder anchors on broad athletic V-taper
     this.leftShoulderAnchor = new THREE.Object3D();
-    this.leftShoulderAnchor.position.set(-0.20, 0.40, 0);
+    this.leftShoulderAnchor.position.set(-0.215, 0.355, -0.005);
     this.rightShoulderAnchor = new THREE.Object3D();
-    this.rightShoulderAnchor.position.set(0.20, 0.40, 0);
+    this.rightShoulderAnchor.position.set(0.215, 0.355, -0.005);
     this.torso.add(this.leftShoulderAnchor, this.rightShoulderAnchor);
 
-    // Head + Sporty Watersports Helmet + Sunglasses Visor
+    // -----------------------------------------------------------------------
+    // PRO SURFER HEAD (NO HELMET! Windswept Hair + Polarized Wrap Shades)
+    // -----------------------------------------------------------------------
     this.head = new THREE.Group();
-    this.head.position.set(0, 0.48, 0);
+    this.head.position.set(0, 0.435, 0);
     this.torso.add(this.head);
 
-    const neckGeo = new THREE.CylinderGeometry(0.052, 0.06, 0.09, 10);
+    // Wetsuit collar ring
+    const collarGeo = createSculptedLathe(
+      [
+        [-0.01, 0.072],
+        [0.025, 0.062],
+        [0.038, 0.056],
+      ],
+      14,
+      1.05,
+      1.0,
+    );
+    this.disposableGeometries.push(collarGeo);
+    const collarMesh = new THREE.Mesh(collarGeo, wetsuitMat);
+    this.head.add(collarMesh);
+
+    // Sculpted athletic tanned neck
+    const neckGeo = createSculptedLathe(
+      [
+        [0.032, 0.054],
+        [0.065, 0.049],
+        [0.095, 0.052],
+      ],
+      12,
+      1.0,
+      1.02,
+    );
     this.disposableGeometries.push(neckGeo);
-    const neckMesh = new THREE.Mesh(neckGeo, wetsuitMat);
-    neckMesh.position.set(0, 0.03, 0);
+    const neckMesh = new THREE.Mesh(neckGeo, skinMat);
+    neckMesh.castShadow = true;
     this.head.add(neckMesh);
 
-    const headGeo = new THREE.SphereGeometry(0.102, 14, 12);
-    this.disposableGeometries.push(headGeo);
-    const headMesh = new THREE.Mesh(headGeo, skinMat);
-    headMesh.position.set(0, 0.135, 0);
-    headMesh.castShadow = true;
-    this.head.add(headMesh);
-
-    const helmetGeo = new THREE.SphereGeometry(
-      0.114,
-      14,
-      12,
-      0,
-      Math.PI * 2,
-      0,
-      Math.PI * 0.64,
+    // Sculpted tanned head with natural jaw & cranium taper
+    const craniumGeo = createSculptedLathe(
+      [
+        [0.078, 0.001],
+        [0.088, 0.056],
+        [0.118, 0.076],
+        [0.158, 0.089],
+        [0.205, 0.095],
+        [0.242, 0.084],
+        [0.266, 0.054],
+        [0.275, 0.001],
+      ],
+      16,
+      0.94,
+      1.08,
     );
-    this.disposableGeometries.push(helmetGeo);
-    const helmetMesh = new THREE.Mesh(helmetGeo, helmetMat);
-    helmetMesh.position.set(0, 0.145, 0.006);
-    helmetMesh.castShadow = true;
-    this.head.add(helmetMesh);
+    this.disposableGeometries.push(craniumGeo);
+    const craniumMesh = new THREE.Mesh(craniumGeo, skinMat);
+    craniumMesh.castShadow = true;
+    this.head.add(craniumMesh);
 
-    // Yellow racing stripe on helmet
-    const stripeGeo = new THREE.BoxGeometry(0.026, 0.09, 0.21);
-    this.disposableGeometries.push(stripeGeo);
-    const stripeMesh = new THREE.Mesh(stripeGeo, yellowTrimMat);
-    stripeMesh.position.set(0, 0.215, 0.005);
-    this.head.add(stripeMesh);
+    // Subtle sculpted nose bridge & chin definition
+    const noseGeo = new THREE.ConeGeometry(0.016, 0.036, 6);
+    noseGeo.rotateX(-Math.PI * 0.42);
+    this.disposableGeometries.push(noseGeo);
+    const noseMesh = new THREE.Mesh(noseGeo, skinMat);
+    noseMesh.position.set(0, 0.162, -0.098);
+    this.head.add(noseMesh);
 
-    // Dark polarized shades facing -Z (toward kite & horizon)
-    const shadesGeo = new THREE.BoxGeometry(0.145, 0.042, 0.04);
-    this.disposableGeometries.push(shadesGeo);
-    const shadesMesh = new THREE.Mesh(shadesGeo, visorMat);
-    shadesMesh.position.set(0, 0.142, -0.092);
-    this.head.add(shadesMesh);
+    // Swept-back windswept surfer hair (layered organic tufts flowing downwind)
+    this.hairGroup = new THREE.Group();
+    this.hairGroup.position.set(0, 0.215, 0.015);
+    this.head.add(this.hairGroup);
 
-    // Legs (built in riderGroup space, positioned/oriented via 2-bone IK)
-    this.leftUpperLeg = this.createLimbSegment(UPPER_LEG_LEN, 0.072, 0.056, wetsuitMat);
-    this.leftLowerLeg = this.createLimbSegment(LOWER_LEG_LEN, 0.054, 0.040, wetsuitMat, accentSlateMat);
-    this.leftFoot = this.createFootSegment(wetsuitMat);
+    // Main swept hair crown
+    const hairCrownGeo = createSculptedLathe(
+      [
+        [-0.045, 0.075],
+        [-0.01, 0.096],
+        [0.032, 0.098],
+        [0.064, 0.074],
+        [0.078, 0.001],
+      ],
+      14,
+      0.98,
+      1.14,
+    );
+    this.disposableGeometries.push(hairCrownGeo);
+    const hairCrown = new THREE.Mesh(hairCrownGeo, hairDarkMat);
+    hairCrown.position.set(0, 0.002, 0.012);
+    hairCrown.rotation.x = 0.24;
+    hairCrown.castShadow = true;
+    this.hairGroup.add(hairCrown);
 
-    this.rightUpperLeg = this.createLimbSegment(UPPER_LEG_LEN, 0.072, 0.056, wetsuitMat);
-    this.rightLowerLeg = this.createLimbSegment(LOWER_LEG_LEN, 0.054, 0.040, wetsuitMat, accentSlateMat);
-    this.rightFoot = this.createFootSegment(wetsuitMat);
+    // Layered windswept surfer hair tufts sweeping back (+Z) & slightly downwind (-X)
+    const tuftGeo = createSculptedLathe(
+      [
+        [0.0, 0.002],
+        [0.035, 0.018],
+        [0.085, 0.028],
+        [0.125, 0.022],
+        [0.145, 0.002],
+      ],
+      8,
+      1.25,
+      0.7,
+    );
+    this.disposableGeometries.push(tuftGeo);
 
-    // Arms (built in riderGroup space, positioned/oriented via 2-bone IK)
-    this.leftUpperArm = this.createLimbSegment(UPPER_ARM_LEN, 0.050, 0.042, wetsuitMat);
-    this.leftLowerArm = this.createLimbSegment(LOWER_ARM_LEN, 0.040, 0.032, wetsuitMat);
-    this.addHandCap(this.leftLowerArm, LOWER_ARM_LEN, skinMat);
+    const tuftConfigs: ReadonlyArray<{
+      pos: [number, number, number];
+      rot: [number, number, number];
+      scale: [number, number, number];
+      sun: boolean;
+    }> = [
+      { pos: [0.0, 0.052, 0.005], rot: [1.18, -0.15, 0.08], scale: [1.15, 1.05, 1.0], sun: true },
+      { pos: [-0.038, 0.042, 0.012], rot: [1.26, -0.32, 0.24], scale: [0.95, 0.95, 0.9], sun: false },
+      { pos: [0.04, 0.042, 0.01], rot: [1.22, 0.14, -0.2], scale: [0.95, 0.92, 0.9], sun: true },
+      { pos: [-0.018, 0.028, 0.048], rot: [1.46, -0.22, 0.12], scale: [1.05, 0.88, 0.85], sun: false },
+      { pos: [0.026, 0.025, 0.046], rot: [1.48, 0.18, -0.14], scale: [1.0, 0.85, 0.85], sun: false },
+      { pos: [-0.062, 0.008, 0.032], rot: [1.55, -0.45, 0.35], scale: [0.8, 0.78, 0.78], sun: true },
+      { pos: [0.062, 0.008, 0.032], rot: [1.55, 0.35, -0.32], scale: [0.8, 0.78, 0.78], sun: false },
+    ];
+    for (const cfg of tuftConfigs) {
+      const tuft = new THREE.Mesh(tuftGeo, cfg.sun ? hairSunMat : hairDarkMat);
+      tuft.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
+      tuft.rotation.set(cfg.rot[0], cfg.rot[1], cfg.rot[2]);
+      tuft.scale.set(cfg.scale[0], cfg.scale[1], cfg.scale[2]);
+      tuft.castShadow = true;
+      this.hairGroup.add(tuft);
+    }
 
-    this.rightUpperArm = this.createLimbSegment(UPPER_ARM_LEN, 0.050, 0.042, wetsuitMat);
-    this.rightLowerArm = this.createLimbSegment(LOWER_ARM_LEN, 0.040, 0.032, wetsuitMat);
-    this.addHandCap(this.rightLowerArm, LOWER_ARM_LEN, skinMat);
+    // Wrap-around Polarized Sport Sunglasses (matte black frame + iridescent dark lens)
+    const shadesGroup = new THREE.Group();
+    shadesGroup.position.set(0, 0.184, -0.006);
+    this.head.add(shadesGroup);
+
+    // Curved wrap-around polarized shield lens (centered at -Z, phi = PI)
+    const lensGeo = createSculptedLathe(
+      [
+        [-0.019, 0.104],
+        [0.0, 0.107],
+        [0.019, 0.104],
+      ],
+      14,
+      0.95,
+      1.04,
+      Math.PI - 0.78,
+      1.56,
+    );
+    this.disposableGeometries.push(lensGeo);
+    const lensMesh = new THREE.Mesh(lensGeo, lensMat);
+    shadesGroup.add(lensMesh);
+
+    // Matte black top brow bar
+    const browFrameGeo = createSculptedLathe(
+      [
+        [0.017, 0.105],
+        [0.024, 0.108],
+        [0.025, 0.101],
+      ],
+      14,
+      0.96,
+      1.05,
+      Math.PI - 0.84,
+      1.68,
+    );
+    this.disposableGeometries.push(browFrameGeo);
+    const browFrame = new THREE.Mesh(browFrameGeo, frameMat);
+    shadesGroup.add(browFrame);
+
+    // Slim temple arms wrapping back past the temples
+    const templeGeo = new THREE.BoxGeometry(0.010, 0.012, 0.105);
+    this.disposableGeometries.push(templeGeo);
+    for (const side of [-1, 1]) {
+      const temple = new THREE.Mesh(templeGeo, frameMat);
+      temple.position.set(side * 0.088, 0.011, -0.025);
+      temple.rotation.y = side * 0.12;
+      shadesGroup.add(temple);
+    }
+
+    // -----------------------------------------------------------------------
+    // SCULPTED ATHLETIC LIMBS (14-seg LatheGeometry, NO cylinders/boxes/balls)
+    // -----------------------------------------------------------------------
+    this.leftUpperLeg = this.createSculptedThigh(
+      UPPER_LEG_LEN,
+      -1,
+      wetsuitMat,
+      boardshortsMat,
+      yellowTrimMat,
+      seamPanelMat,
+    );
+    this.leftLowerLeg = this.createSculptedCalf(LOWER_LEG_LEN, wetsuitMat, seamPanelMat);
+    this.leftFoot = this.createSculptedBootie(bootieMat, soleMat);
+
+    this.rightUpperLeg = this.createSculptedThigh(
+      UPPER_LEG_LEN,
+      1,
+      wetsuitMat,
+      boardshortsMat,
+      yellowTrimMat,
+      seamPanelMat,
+    );
+    this.rightLowerLeg = this.createSculptedCalf(LOWER_LEG_LEN, wetsuitMat, seamPanelMat);
+    this.rightFoot = this.createSculptedBootie(bootieMat, soleMat);
+
+    this.leftUpperArm = this.createSculptedUpperArm(UPPER_ARM_LEN, wetsuitMat, seamPanelMat);
+    this.leftLowerArm = this.createSculptedForearm(LOWER_ARM_LEN, wetsuitMat, skinMat, -1);
+
+    this.rightUpperArm = this.createSculptedUpperArm(UPPER_ARM_LEN, wetsuitMat, seamPanelMat);
+    this.rightLowerArm = this.createSculptedForearm(LOWER_ARM_LEN, wetsuitMat, skinMat, 1);
 
     this.riderGroup.add(
       this.leftUpperLeg,
@@ -580,64 +930,352 @@ export class RiderMesh {
     }
   }
 
-  private createLimbSegment(
+  /**
+   * Sculpted athletic thigh with quad/hamstring taper + boardshorts leg & Core Yellow outer trim.
+   */
+  private createSculptedThigh(
     length: number,
-    topRadius: number,
-    botRadius: number,
-    mat: THREE.Material,
-    kneePadMat?: THREE.Material,
+    sideSign: -1 | 1,
+    wetsuitMat: THREE.Material,
+    boardshortsMat: THREE.Material,
+    yellowTrimMat: THREE.Material,
+    kneePadMat: THREE.Material,
   ): THREE.Group {
     const seg = new THREE.Group();
-    const cylGeo = new THREE.CylinderGeometry(topRadius, botRadius, length, 10);
-    cylGeo.translate(0, -length * 0.5, 0);
-    this.disposableGeometries.push(cylGeo);
-    const mesh = new THREE.Mesh(cylGeo, mat);
-    mesh.castShadow = true;
-    seg.add(mesh);
 
-    // Smooth joint sphere at origin (hip/knee/shoulder/elbow)
-    const jointGeo = new THREE.SphereGeometry(topRadius * 0.98, 10, 8);
-    this.disposableGeometries.push(jointGeo);
-    const joint = new THREE.Mesh(jointGeo, kneePadMat ?? mat);
-    seg.add(joint);
+    // Organic quad/hamstring wetsuit thigh (bottom-to-top from -length to 0)
+    const thighGeo = createSculptedLathe(
+      [
+        [-length - 0.01, 0.044],
+        [-length * 0.92, 0.052],
+        [-length * 0.72, 0.060],
+        [-length * 0.45, 0.074],
+        [-length * 0.22, 0.081],
+        [-length * 0.05, 0.080],
+        [0.02, 0.068],
+      ],
+      LATHE_SEGMENTS,
+      0.96,
+      1.06,
+    );
+    this.disposableGeometries.push(thighGeo);
+    const thighMesh = new THREE.Mesh(thighGeo, wetsuitMat);
+    thighMesh.castShadow = true;
+    seg.add(thighMesh);
+
+    // Stylish relaxed boardshort leg cuff over upper 58% of thigh
+    const shortEnd = -length * 0.58;
+    const shortGeo = createSculptedLathe(
+      [
+        [shortEnd, 0.072],
+        [shortEnd + 0.015, 0.082],
+        [-length * 0.34, 0.090],
+        [-length * 0.12, 0.094],
+        [0.025, 0.086],
+      ],
+      LATHE_SEGMENTS,
+      1.02,
+      1.08,
+    );
+    this.disposableGeometries.push(shortGeo);
+    const shortMesh = new THREE.Mesh(shortGeo, boardshortsMat);
+    shortMesh.castShadow = true;
+    seg.add(shortMesh);
+
+    // Subtle Core Yellow side racing trim on outer edge of boardshort leg
+    const outerPhi = sideSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    const trimGeo = createSculptedLathe(
+      [
+        [shortEnd + 0.012, 0.0835],
+        [-length * 0.34, 0.0915],
+        [-length * 0.12, 0.0955],
+      ],
+      6,
+      1.025,
+      1.085,
+      outerPhi - 0.14,
+      0.28,
+    );
+    this.disposableGeometries.push(trimGeo);
+    const trimMesh = new THREE.Mesh(trimGeo, yellowTrimMat);
+    seg.add(trimMesh);
+
+    // Sculpted ergonomic knee cap pad
+    const kneeGeo = new THREE.SphereGeometry(0.052, 12, 10);
+    kneeGeo.scale(0.95, 1.02, 1.05);
+    this.disposableGeometries.push(kneeGeo);
+    const kneeMesh = new THREE.Mesh(kneeGeo, kneePadMat);
+    kneeMesh.position.set(0, -length, -0.004);
+    seg.add(kneeMesh);
 
     return seg;
   }
 
-  private createFootSegment(mat: THREE.Material): THREE.Group {
+  /**
+   * Sculpted athletic calf with defined gastrocnemius curve tapering down to a slim ankle.
+   */
+  private createSculptedCalf(
+    length: number,
+    wetsuitMat: THREE.Material,
+    seamPanelMat: THREE.Material,
+  ): THREE.Group {
+    const seg = new THREE.Group();
+
+    const calfGeo = createSculptedLathe(
+      [
+        [-length - 0.005, 0.032],
+        [-length * 0.86, 0.034],
+        [-length * 0.66, 0.043],
+        [-length * 0.42, 0.056],
+        [-length * 0.26, 0.058],
+        [-length * 0.10, 0.052],
+        [0.01, 0.048],
+      ],
+      LATHE_SEGMENTS,
+      0.92,
+      1.08,
+    );
+    this.disposableGeometries.push(calfGeo);
+    const calfMesh = new THREE.Mesh(calfGeo, wetsuitMat);
+    calfMesh.position.set(0, 0, 0.006); // Gastrocnemius fullness slightly posterior (+Z)
+    calfMesh.castShadow = true;
+    seg.add(calfMesh);
+
+    // Subtle ankle wetsuit cuff band
+    const cuffGeo = createSculptedLathe(
+      [
+        [-length + 0.005, 0.034],
+        [-length + 0.032, 0.036],
+      ],
+      LATHE_SEGMENTS,
+      0.95,
+      1.05,
+    );
+    this.disposableGeometries.push(cuffGeo);
+    const cuffMesh = new THREE.Mesh(cuffGeo, seamPanelMat);
+    seg.add(cuffMesh);
+
+    return seg;
+  }
+
+  /**
+   * Realistic sculpted neoprene surf bootie / athletic foot profile (NO box feet!).
+   */
+  private createSculptedBootie(
+    bootieMat: THREE.Material,
+    soleMat: THREE.Material,
+  ): THREE.Group {
     const foot = new THREE.Group();
-    const geo = new THREE.BoxGeometry(0.095, 0.048, 0.23);
-    geo.translate(0, 0.024, -0.04);
-    this.disposableGeometries.push(geo);
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.castShadow = true;
-    foot.add(mesh);
+
+    // Sculpted elongated foot silhouette (oriented along -Z from heel to toe)
+    const upperGeo = createSculptedLathe(
+      [
+        [-0.145, 0.002], // rounded toe tip
+        [-0.132, 0.034], // forefoot
+        [-0.085, 0.044], // ball of foot
+        [-0.025, 0.043], // arch / instep
+        [0.032, 0.042], // heel cup
+        [0.068, 0.030], // back of heel
+        [0.076, 0.002],
+      ],
+      14,
+      1.05,
+      0.66,
+    );
+    // Rotate so Lathe Y axis runs along Z (toe toward -Z, heel toward +Z)
+    upperGeo.rotateX(Math.PI * 0.5);
+    upperGeo.translate(0, 0.022, -0.025);
+    this.disposableGeometries.push(upperGeo);
+    const upperMesh = new THREE.Mesh(upperGeo, bootieMat);
+    upperMesh.castShadow = true;
+    foot.add(upperMesh);
+
+    // Thin vulcanized rubber sole pad
+    const soleGeo = createSculptedLathe(
+      [
+        [-0.142, 0.002],
+        [-0.125, 0.035],
+        [-0.078, 0.045],
+        [-0.02, 0.039],
+        [0.045, 0.038],
+        [0.072, 0.002],
+      ],
+      14,
+      1.04,
+      0.18,
+    );
+    soleGeo.rotateX(Math.PI * 0.5);
+    soleGeo.translate(0, 0.005, -0.025);
+    this.disposableGeometries.push(soleGeo);
+    const soleMesh = new THREE.Mesh(soleGeo, soleMat);
+    foot.add(soleMesh);
+
     return foot;
   }
 
-  private addHandCap(
-    lowerArm: THREE.Group,
+  /**
+   * Sculpted upper arm with athletic deltoid shoulder cap & bicep/tricep taper.
+   */
+  private createSculptedUpperArm(
     length: number,
-    mat: THREE.Material,
-  ): void {
-    const handGeo = new THREE.SphereGeometry(0.036, 8, 8);
-    this.disposableGeometries.push(handGeo);
-    const hand = new THREE.Mesh(handGeo, mat);
-    hand.position.set(0, -length, 0);
-    lowerArm.add(hand);
+    wetsuitMat: THREE.Material,
+    seamPanelMat: THREE.Material,
+  ): THREE.Group {
+    const seg = new THREE.Group();
+
+    const upperArmGeo = createSculptedLathe(
+      [
+        [-length - 0.008, 0.035],
+        [-length * 0.88, 0.039],
+        [-length * 0.62, 0.047],
+        [-length * 0.36, 0.052], // bicep / tricep swell
+        [-length * 0.16, 0.050],
+        [-length * 0.02, 0.058], // deltoid cap
+        [0.032, 0.044],
+        [0.048, 0.002],
+      ],
+      LATHE_SEGMENTS,
+      0.96,
+      1.06,
+    );
+    this.disposableGeometries.push(upperArmGeo);
+    const armMesh = new THREE.Mesh(upperArmGeo, wetsuitMat);
+    armMesh.castShadow = true;
+    seg.add(armMesh);
+
+    // Subtle elbow joint transition
+    const elbowGeo = new THREE.SphereGeometry(0.037, 10, 8);
+    this.disposableGeometries.push(elbowGeo);
+    const elbowMesh = new THREE.Mesh(elbowGeo, seamPanelMat);
+    elbowMesh.position.set(0, -length, 0);
+    seg.add(elbowMesh);
+
+    return seg;
   }
 
-  private orientLimb(
+  /**
+   * Sculpted muscular forearm tapering to slim wrist + curved gripping hand (NO ball hands!).
+   */
+  private createSculptedForearm(
+    length: number,
+    wetsuitMat: THREE.Material,
+    skinMat: THREE.Material,
+    sideSign: -1 | 1,
+  ): THREE.Group {
+    const seg = new THREE.Group();
+
+    // Wetsuit forearm (tapers down to wrist cuff at 92% length)
+    const forearmGeo = createSculptedLathe(
+      [
+        [-length * 0.94, 0.028],
+        [-length * 0.72, 0.033],
+        [-length * 0.42, 0.041],
+        [-length * 0.22, 0.044], // brachioradialis swell
+        [-length * 0.05, 0.039],
+        [0.01, 0.036],
+      ],
+      LATHE_SEGMENTS,
+      0.94,
+      1.04,
+    );
+    this.disposableGeometries.push(forearmGeo);
+    const forearmMesh = new THREE.Mesh(forearmGeo, wetsuitMat);
+    forearmMesh.castShadow = true;
+    seg.add(forearmMesh);
+
+    // Tanned wrist bridge
+    const wristGeo = createSculptedLathe(
+      [
+        [-length - 0.005, 0.025],
+        [-length * 0.92, 0.027],
+      ],
+      10,
+      0.92,
+      1.08,
+    );
+    this.disposableGeometries.push(wristGeo);
+    const wristMesh = new THREE.Mesh(wristGeo, skinMat);
+    seg.add(wristMesh);
+
+    // Sculpted curved gripping hand (palm + curled fingers + opposed thumb)
+    const handGroup = new THREE.Group();
+    handGroup.position.set(0, -length, 0);
+
+    // Palm
+    const palmGeo = createSculptedLathe(
+      [
+        [-0.048, 0.028],
+        [-0.025, 0.032],
+        [0.0, 0.025],
+      ],
+      10,
+      0.58,
+      1.12,
+    );
+    this.disposableGeometries.push(palmGeo);
+    const palmMesh = new THREE.Mesh(palmGeo, skinMat);
+    palmMesh.castShadow = true;
+    handGroup.add(palmMesh);
+
+    // Curled gripping fingers wrapping around control bar
+    const fingerArchGeo = new THREE.TorusGeometry(0.022, 0.0125, 7, 10, Math.PI * 1.15);
+    fingerArchGeo.scale(1.1, 1.0, 1.45);
+    this.disposableGeometries.push(fingerArchGeo);
+    const fingerArch = new THREE.Mesh(fingerArchGeo, skinMat);
+    fingerArch.position.set(-sideSign * 0.008, -0.055, -0.004);
+    fingerArch.rotation.y = Math.PI * 0.5;
+    fingerArch.rotation.z = Math.PI * 0.92;
+    handGroup.add(fingerArch);
+
+    // Opposed thumb
+    const thumbGeo = createSculptedLathe(
+      [
+        [-0.036, 0.007],
+        [-0.018, 0.010],
+        [0.0, 0.011],
+      ],
+      8,
+      1.0,
+      1.0,
+    );
+    this.disposableGeometries.push(thumbGeo);
+    const thumbMesh = new THREE.Mesh(thumbGeo, skinMat);
+    thumbMesh.position.set(-sideSign * 0.016, -0.018, -0.020);
+    thumbMesh.rotation.set(0.45, 0, -sideSign * 0.55);
+    handGroup.add(thumbMesh);
+
+    seg.add(handGroup);
+    return seg;
+  }
+
+  /**
+   * Positions and orients a limb segment from start -> end with a deterministic
+   * anatomical forward hint (-Z faces forwardHint, +Y points from end to start).
+   */
+  private orientLimbWithPole(
     limb: THREE.Group,
     start: THREE.Vector3,
     end: THREE.Vector3,
+    forwardHint: THREE.Vector3,
   ): void {
     limb.position.copy(start);
-    this.tmpDir.subVectors(end, start);
-    if (this.tmpDir.lengthSq() > 1e-6) {
-      this.tmpDir.normalize();
-      limb.quaternion.setFromUnitVectors(DOWN_AXIS, this.tmpDir);
+    this.tmpBasisY.subVectors(start, end);
+    if (this.tmpBasisY.lengthSq() <= 1e-6) return;
+    this.tmpBasisY.normalize();
+
+    // Local +Z points opposite forwardHint (so local -Z faces forwardHint)
+    this.tmpBasisZ
+      .copy(forwardHint)
+      .negate()
+      .addScaledVector(this.tmpBasisY, forwardHint.dot(this.tmpBasisY));
+    if (this.tmpBasisZ.lengthSq() < 1e-6) {
+      this.tmpBasisZ.set(0, 0, 1).addScaledVector(this.tmpBasisY, -this.tmpBasisY.z);
     }
+    this.tmpBasisZ.normalize();
+
+    this.tmpBasisX.crossVectors(this.tmpBasisY, this.tmpBasisZ).normalize();
+    this.tmpBasisMat.makeBasis(this.tmpBasisX, this.tmpBasisY, this.tmpBasisZ);
+    limb.quaternion.setFromRotationMatrix(this.tmpBasisMat);
   }
 
   public update(
@@ -646,6 +1284,11 @@ export class RiderMesh {
     lines: LineSetState,
     time: number,
   ): void {
+    // Safe dt derived from simulation time for smooth damped transitions
+    const rawDt = this.lastTime >= 0 ? time - this.lastTime : 1 / 60;
+    const dt = clamp(rawDt > 0 && rawDt < 0.25 ? rawDt : 1 / 60, 0.001, 0.1);
+    this.lastTime = time;
+
     // 1. Position root at board position & align heading/pitch/roll
     //    headingRad: 0 = +X, PI/2 = +Z => Three.js rotY = -headingRad
     this.group.position.set(
@@ -660,25 +1303,57 @@ export class RiderMesh {
       board.pitchRad,
     );
 
-    // 2. Airborne spin/roll around COM pivot (or crash tumble)
     const isCrashing = rider.posture === 'crashing';
+    const grabActive = board.isAirborne && !isCrashing && rider.grab !== 'none';
+    if (grabActive) {
+      this.lastGrab = rider.grab;
+    }
+
+    // Smoothly damp airborne, grab, and one-handed pro cruising states
+    const wantsAir = board.isAirborne && !isCrashing ? 1 : 0;
+    const wantsGrab = grabActive ? 1 : 0;
+    const wantsOneHand =
+      !board.isAirborne &&
+      !isCrashing &&
+      board.speedMs > 5.0 &&
+      Math.abs(rider.barSteer) < 0.25 &&
+      rider.popCharge < 0.08
+        ? 1
+        : 0;
+
+    this.airborneBlend = lerp(this.airborneBlend, wantsAir, 1 - Math.exp(-dt * 8.5));
+    this.grabBlend = lerp(this.grabBlend, wantsGrab, 1 - Math.exp(-dt * 11.0));
+    this.oneHandBlend = lerp(this.oneHandBlend, wantsOneHand, 1 - Math.exp(-dt * 7.8));
+
+    // 2. Airborne spin/roll around COM pivot + Big Air shifty tweak (or crash tumble)
+    const speedFactor = clamp(board.speedMs / 10.5, 0, 1);
+    const tensionFactor = clamp(lines.tensionN / 1100, 0, 1);
+    const activeSpinMag = Math.abs(rider.airRollRad) + Math.abs(rider.airPitchRad);
+    const shiftyFactor = this.airborneBlend * clamp(1 - activeSpinMag * 0.45, 0.15, 1);
+
+    // Iconic Big Air shifty tweak: board yaws & heels slightly beneath the rider
+    const shiftyYaw = shiftyFactor * (0.26 + 0.12 * this.grabBlend);
+    const shiftyRoll = shiftyFactor * (0.18 + 0.14 * this.grabBlend);
+    const shiftyPitch = shiftyFactor * (-0.11 - 0.08 * this.grabBlend);
+
     if (isCrashing) {
-      const tumble = time * 2.4;
-      this.airSpinPivot.rotation.set(
-        Math.sin(tumble) * 0.85,
-        Math.cos(tumble * 0.7) * 0.9,
-        Math.sin(tumble * 1.1) * 0.65,
-      );
-      this.boardGroup.position.set(0.35, -0.78, 0.28);
-    } else if (board.isAirborne) {
+      const tumble = time * 2.6;
       this.airSpinPivot.rotation.order = 'YXZ';
       this.airSpinPivot.rotation.set(
-        rider.airRollRad,
-        rider.airYawRad,
-        rider.airPitchRad,
+        Math.sin(tumble) * 0.92,
+        Math.cos(tumble * 0.72) * 0.95,
+        Math.sin(tumble * 1.15) * 0.72,
       );
-      // Slight stylish board tuck toward rider during grabs
-      const grabTuck = rider.grab !== 'none' ? 0.14 : 0;
+      this.boardGroup.position.set(0.36, -0.78, 0.28);
+    } else if (board.isAirborne || this.airborneBlend > 0.01) {
+      this.airSpinPivot.rotation.order = 'YXZ';
+      this.airSpinPivot.rotation.set(
+        rider.airRollRad + shiftyRoll,
+        rider.airYawRad + shiftyYaw,
+        rider.airPitchRad + shiftyPitch,
+      );
+      // Pull board closer to body during Big Air & deep grabs
+      const grabTuck = 0.06 * this.airborneBlend + 0.16 * this.grabBlend;
       this.boardGroup.position.set(0, -0.72 + grabTuck, 0);
     } else {
       this.airSpinPivot.rotation.set(0, 0, 0);
@@ -688,34 +1363,100 @@ export class RiderMesh {
     // Update world matrix so we can convert world bar targets into boardGroup local space
     this.group.updateMatrixWorld(true);
 
-    // 3. Pose pelvis, torso & head in boardGroup local space
-    const grabActive = board.isAirborne && rider.grab !== 'none';
-    const effectiveFlex = Math.min(
-      1,
-      rider.kneeFlex + (grabActive ? 0.36 : 0) + (isCrashing ? 0.45 : 0),
-    );
-    const pelvisHeight = 0.84 - effectiveFlex * 0.24;
-    const leanZ = Math.sin(rider.leanAngleRad) * 0.42;
+    // 3. REAL Pro Kitesurfer Stance, Weight-Shift & Airborne Bone-Out
+    const leanSign = Math.abs(rider.leanAngleRad) > 0.02 ? Math.sign(rider.leanAngleRad) : 1;
 
-    this.pelvis.position.set(0, pelvisHeight, leanZ);
+    // On water: amplify leanAngleRad to a committed athletic 24°–46° (0.42–0.80 rad) counter-balance
+    const minAthleticLean = 0.42 * (0.38 + 0.62 * speedFactor);
+    const waterLeanMag = clamp(
+      Math.max(Math.abs(rider.leanAngleRad) * 1.38, minAthleticLean) +
+        board.edgeGrip * 0.19 +
+        tensionFactor * 0.12 +
+        rider.popCharge * 0.14,
+      0.20,
+      0.80,
+    );
+    const airLeanMag = clamp(Math.abs(rider.leanAngleRad) * 0.65 + 0.14, 0.10, 0.42);
+    const visualLeanRad = leanSign * lerp(waterLeanMag, airLeanMag, this.airborneBlend);
+
+    // Rhythmic knee-pumping over ocean chop + dynamic weight-shift when carving
+    const chopPump =
+      (1 - this.airborneBlend) *
+      Math.sin(time * 4.2 + board.speedMs * 0.35) *
+      0.016 *
+      speedFactor;
+    const carveShiftX = (1 - this.airborneBlend) * clamp(board.carvingDir, -1, 1) * 0.032;
+
+    // Asymmetric back-foot weight shift (-X = back foot, +X = front foot)
+    // Water: -0.15m to -0.20m toward back foot so front leg drives straight & back knee compresses!
+    const waterShiftX = -(0.145 + 0.048 * speedFactor + 0.022 * board.edgeGrip) + carveShiftX;
+    // Airborne: shift further back (-0.23m) to bone out front leg & tuck back knee high!
+    let airShiftX = -0.23;
+    if (this.grabBlend > 0.005) {
+      const grabShift =
+        this.lastGrab === 'tail' ? -0.27 : this.lastGrab === 'nose' ? 0.19 : -0.18;
+      airShiftX = lerp(airShiftX, grabShift, this.grabBlend);
+    }
+    const pelvisX = isCrashing ? 0.04 : lerp(waterShiftX, airShiftX, this.airborneBlend);
+
+    // Low athletic pelvis height (0.60m–0.70m on water instead of stiff 0.84m!)
+    const waterFlex = clamp(rider.kneeFlex + rider.popCharge * 0.25, 0, 1);
+    const waterPelvisY = clamp(0.695 - waterFlex * 0.105 - 0.022 * speedFactor + chopPump, 0.56, 0.70);
+    const airPelvisY = lerp(0.63, 0.51, this.grabBlend);
+    const pelvisY = isCrashing ? 0.62 : lerp(waterPelvisY, airPelvisY, this.airborneBlend);
+
+    const leanZ = Math.sin(visualLeanRad) * (0.44 - 0.14 * this.airborneBlend);
+
+    // Pelvis tilt: bold heel-side counter-lean + hip drop toward back leg for bone-out
+    const boneOutHipTilt =
+      this.airborneBlend * (this.grabBlend > 0.01 && this.lastGrab === 'nose' ? -0.18 : 0.20);
+    const waterHipTilt = (1 - this.airborneBlend) * (0.07 + 0.04 * speedFactor);
+    const grabPitch = this.grabBlend * -0.26;
+    const grabSideLean =
+      this.grabBlend *
+      (this.lastGrab === 'tail' ? 0.22 : this.lastGrab === 'nose' ? -0.24 : 0.06);
+
+    this.pelvis.position.set(pelvisX, pelvisY, leanZ);
+    this.pelvis.rotation.order = 'YXZ';
     this.pelvis.rotation.set(
-      rider.leanAngleRad * 0.55 + (grabActive ? -0.25 : 0),
-      rider.torsoTwistRad * 0.35,
-      0,
+      visualLeanRad * 0.52 + grabPitch,
+      rider.torsoTwistRad * 0.28 - shiftyYaw * 0.45 + 0.12 * (1 - this.airborneBlend),
+      waterHipTilt + boneOutHipTilt + grabSideLean,
     );
 
-    // Upper torso twists toward kite & leans back cleanly against harness pull
-    this.torso.rotation.set(
-      rider.leanAngleRad * 0.35 + (grabActive ? -0.35 : 0),
-      rider.torsoTwistRad * 0.65,
-      0,
-    );
+    // Torso: open shoulders toward kite, trailing shoulder dropped low, counter-twist on shifty
+    const trailingShoulderDrop =
+      (1 - this.airborneBlend) * (0.10 + 0.06 * speedFactor) +
+      this.oneHandBlend * 0.08 +
+      grabSideLean * 0.9;
+    const torsoYaw =
+      rider.torsoTwistRad * 0.55 -
+      shiftyYaw * 0.65 +
+      0.16 * (1 - this.airborneBlend) +
+      0.14 * this.oneHandBlend;
+    const torsoPitch = visualLeanRad * 0.40 + this.grabBlend * -0.42;
 
-    // Head stays level & looks slightly up toward kite/direction of travel
-    this.head.rotation.set(
-      -rider.leanAngleRad * 0.45 + 0.12,
-      -rider.torsoTwistRad * 0.25,
-      0,
+    this.torso.rotation.order = 'YXZ';
+    this.torso.rotation.set(torsoPitch, torsoYaw, trailingShoulderDrop);
+
+    // Head: stays level with horizon & turns smoothly to look FORWARD in direction of travel (+X)!
+    const lookForwardYaw =
+      lerp(-0.56 - 0.16 * speedFactor, -0.28, this.airborneBlend) -
+      rider.torsoTwistRad * 0.35 +
+      this.grabBlend *
+        (this.lastGrab === 'tail' ? 0.45 : this.lastGrab === 'nose' ? -0.35 : 0.08);
+    const headLevelPitch = -visualLeanRad * 0.68 + 0.08 + this.grabBlend * 0.38;
+    const headLevelRoll = -(waterHipTilt + trailingShoulderDrop) * 0.65;
+
+    this.head.rotation.order = 'YXZ';
+    this.head.rotation.set(headLevelPitch, lookForwardYaw, headLevelRoll);
+
+    // Subtle windswept surfer hair flutter in apparent wind
+    const windFlutter = Math.sin(time * 9.5) * 0.035 + Math.cos(time * 14.3) * 0.02;
+    this.hairGroup.rotation.set(
+      0.08 + speedFactor * 0.14 + windFlutter * 0.6,
+      -0.12 * speedFactor + windFlutter,
+      windFlutter * 0.5,
     );
 
     // Refresh local transforms of pelvis/torso anchors
@@ -728,15 +1469,16 @@ export class RiderMesh {
     this.boardGroup.worldToLocal(this.tmpHipR);
 
     if (isCrashing) {
-      this.tmpFootL.set(-0.42, 0.18 + Math.sin(time * 5) * 0.12, -0.18);
-      this.tmpFootR.set(0.45, 0.22 + Math.cos(time * 4.5) * 0.12, 0.16);
+      this.tmpFootL.set(-0.44, 0.20 + Math.sin(time * 5.2) * 0.14, -0.18);
+      this.tmpFootR.set(0.46, 0.24 + Math.cos(time * 4.7) * 0.14, 0.16);
     } else {
-      this.tmpFootL.set(-FOOT_STANCE_HALF_X, 0.032, 0.01);
-      this.tmpFootR.set(FOOT_STANCE_HALF_X, 0.032, 0.01);
+      this.tmpFootL.set(-FOOT_STANCE_HALF_X, 0.028, 0.01);
+      this.tmpFootR.set(FOOT_STANCE_HALF_X, 0.028, 0.01);
     }
 
-    // Knees bend forward/toeside (-Z) and slightly outward (±X)
-    this.tmpPole.set(-0.35, 0.15, -1.0).normalize();
+    // Back leg (-X): knee tracks toeside (-Z) & slightly outward; tucked up high in Big Air!
+    const backKneeUp = this.airborneBlend * (rider.grab === 'nose' ? 0.1 : 0.42);
+    this.tmpPole.set(-0.38, 0.18 + backKneeUp, -1.0).normalize();
     solveTwoBoneIK(
       this.tmpHipL,
       this.tmpFootL,
@@ -747,12 +1489,14 @@ export class RiderMesh {
       this.tmpDir,
       this.tmpBend,
     );
-    this.orientLimb(this.leftUpperLeg, this.tmpHipL, this.tmpVecA);
-    this.orientLimb(this.leftLowerLeg, this.tmpVecA, this.tmpFootL);
+    this.orientLimbWithPole(this.leftUpperLeg, this.tmpHipL, this.tmpVecA, this.tmpPole);
+    this.orientLimbWithPole(this.leftLowerLeg, this.tmpVecA, this.tmpFootL, this.tmpPole);
     this.leftFoot.position.copy(this.tmpFootL);
     this.leftFoot.rotation.set(0, 0.21, 0);
 
-    this.tmpPole.set(0.35, 0.15, -1.0).normalize();
+    // Front leg (+X): extended straight & driving forward on water, boned-out in Big Air!
+    const frontKneeUp = this.airborneBlend * (rider.grab === 'nose' ? 0.44 : 0.12);
+    this.tmpPole.set(0.32, 0.16 + frontKneeUp, -1.0).normalize();
     solveTwoBoneIK(
       this.tmpHipR,
       this.tmpFootR,
@@ -763,12 +1507,12 @@ export class RiderMesh {
       this.tmpDir,
       this.tmpBend,
     );
-    this.orientLimb(this.rightUpperLeg, this.tmpHipR, this.tmpVecB);
-    this.orientLimb(this.rightLowerLeg, this.tmpVecB, this.tmpFootR);
+    this.orientLimbWithPole(this.rightUpperLeg, this.tmpHipR, this.tmpVecB, this.tmpPole);
+    this.orientLimbWithPole(this.rightLowerLeg, this.tmpVecB, this.tmpFootR, this.tmpPole);
     this.rightFoot.position.copy(this.tmpFootR);
     this.rightFoot.rotation.set(0, -0.21, 0);
 
-    // 5. Solve 2-Bone Arm IK toward Control Bar ends (or Board Grab target!)
+    // 5. Solve 2-Bone Arm IK toward Control Bar, One-Handed Steez, or Board Grab!
     this.leftShoulderAnchor.getWorldPosition(this.tmpShoulderL);
     this.rightShoulderAnchor.getWorldPosition(this.tmpShoulderR);
     this.boardGroup.worldToLocal(this.tmpShoulderL);
@@ -778,6 +1522,7 @@ export class RiderMesh {
     this.tmpBarRight.set(lines.barRight.x, lines.barRight.y, lines.barRight.z);
     this.boardGroup.worldToLocal(this.tmpBarLeft);
     this.boardGroup.worldToLocal(this.tmpBarRight);
+    this.tmpBarCenter.addVectors(this.tmpBarLeft, this.tmpBarRight).multiplyScalar(0.5);
 
     // Match left/right shoulder to nearest bar grip to prevent crossed arms
     const distLL = this.tmpShoulderL.distanceToSquared(this.tmpBarLeft);
@@ -791,26 +1536,42 @@ export class RiderMesh {
     }
 
     if (isCrashing) {
-      // Splayed ragdoll arms during wipeout
+      // Dramatic ragdoll arms during wipeout
       this.tmpTargetLeft.copy(this.tmpShoulderL).add(
-        this.tmpVecC.set(-0.42, 0.12 + Math.sin(time * 6) * 0.15, -0.25),
+        this.tmpVecC.set(-0.44, 0.14 + Math.sin(time * 6.2) * 0.16, -0.24),
       );
       this.tmpTargetRight.copy(this.tmpShoulderR).add(
-        this.tmpVecC.set(0.42, 0.08 + Math.cos(time * 5.5) * 0.15, -0.22),
+        this.tmpVecC.set(0.44, 0.10 + Math.cos(time * 5.6) * 0.16, -0.22),
       );
-    } else if (grabActive) {
-      // Keep one hand on bar, reach free hand down to grab the twin-tip!
-      if (rider.grab === 'indy') {
-        this.tmpTargetRight.set(0.02, 0.02, -0.20);
-      } else if (rider.grab === 'tail') {
-        this.tmpTargetLeft.set(-0.62, 0.04, -0.04);
-      } else if (rider.grab === 'nose') {
-        this.tmpTargetRight.set(0.62, 0.04, -0.04);
+    } else if (this.grabBlend > 0.005) {
+      // Deep tweaked board grabs: lock free hand onto exact rail/tail/nose, keep bar hand centered
+      if (this.lastGrab === 'indy') {
+        this.tmpVecC.set(0.02, 0.02, -0.205);
+        this.tmpTargetRight.lerp(this.tmpVecC, this.grabBlend);
+        this.tmpTargetLeft.lerp(this.tmpBarCenter, 0.45 * this.grabBlend);
+      } else if (this.lastGrab === 'tail') {
+        this.tmpVecC.set(-0.64, 0.042, -0.04);
+        this.tmpTargetLeft.lerp(this.tmpVecC, this.grabBlend);
+        this.tmpTargetRight.lerp(this.tmpBarCenter, 0.45 * this.grabBlend);
+      } else if (this.lastGrab === 'nose') {
+        this.tmpVecC.set(0.64, 0.042, -0.04);
+        this.tmpTargetRight.lerp(this.tmpVecC, this.grabBlend);
+        this.tmpTargetLeft.lerp(this.tmpBarCenter, 0.45 * this.grabBlend);
       }
+    } else if (this.oneHandBlend > 0.005) {
+      // Iconic one-handed pro freeride steez: trailing (left) arm extends low & out toward spray!
+      this.tmpOneHandTarget.set(
+        pelvisX - 0.50,
+        pelvisY - 0.24 + Math.sin(time * 2.9) * 0.032,
+        leanZ + 0.18,
+      );
+      this.tmpTargetLeft.lerp(this.tmpOneHandTarget, this.oneHandBlend);
+      // Leading (right) hand slides slightly inward toward bar center for crisp one-handed control
+      this.tmpTargetRight.lerp(this.tmpBarCenter, 0.42 * this.oneHandBlend);
     }
 
-    // Left arm IK (elbow flares slightly out & down)
-    this.tmpPole.set(-0.75, -0.6, 0.25).normalize();
+    // Left arm IK (trailing arm — elbow flares naturally out & slightly down)
+    this.tmpPole.set(-0.72, -0.58 + this.oneHandBlend * 0.35, 0.32).normalize();
     solveTwoBoneIK(
       this.tmpShoulderL,
       this.tmpTargetLeft,
@@ -821,11 +1582,11 @@ export class RiderMesh {
       this.tmpDir,
       this.tmpBend,
     );
-    this.orientLimb(this.leftUpperArm, this.tmpShoulderL, this.tmpVecA);
-    this.orientLimb(this.leftLowerArm, this.tmpVecA, this.tmpTargetLeft);
+    this.orientLimbWithPole(this.leftUpperArm, this.tmpShoulderL, this.tmpVecA, this.tmpPole);
+    this.orientLimbWithPole(this.leftLowerArm, this.tmpVecA, this.tmpTargetLeft, this.tmpPole);
 
-    // Right arm IK
-    this.tmpPole.set(0.75, -0.6, 0.25).normalize();
+    // Right arm IK (leading arm)
+    this.tmpPole.set(0.72, -0.58, 0.32).normalize();
     solveTwoBoneIK(
       this.tmpShoulderR,
       this.tmpTargetRight,
@@ -836,8 +1597,8 @@ export class RiderMesh {
       this.tmpDir,
       this.tmpBend,
     );
-    this.orientLimb(this.rightUpperArm, this.tmpShoulderR, this.tmpVecB);
-    this.orientLimb(this.rightLowerArm, this.tmpVecB, this.tmpTargetRight);
+    this.orientLimbWithPole(this.rightUpperArm, this.tmpShoulderR, this.tmpVecB, this.tmpPole);
+    this.orientLimbWithPole(this.rightLowerArm, this.tmpVecB, this.tmpTargetRight, this.tmpPole);
   }
 
   public dispose(): void {
