@@ -75,9 +75,9 @@ export class CameraRig {
       const loopPullback = kite.isLooping ? 4.5 : 0;
       const pullback = airPullback + loopPullback;
 
-      const upwindDist = 10.5 + pullback * 0.72;
-      const trailDist = 3.8 + pullback * 0.28;
-      const camHeight = 3.4 + Math.max(0, board.heightAboveWater) * 0.42 + pullback * 0.16;
+      const upwindDist = 15.5 + pullback * 0.85;
+      const trailDist = 5.4 + pullback * 0.32;
+      const camHeight = 3.8 + Math.max(0, board.heightAboveWater) * 0.45 + pullback * 0.18;
 
       this.desiredPos
         .copy(this.riderPos)
@@ -88,15 +88,15 @@ export class CameraRig {
         waveHeightAtCam + MIN_WAVE_CLEARANCE_M,
       );
 
-      // Look ahead of rider and angled upward toward kite so both stay framed naturally
-      const kiteLookBlend = kite.isLooping ? 0.36 : 0.27;
+      // Look ahead of rider and angled upward toward kite so both rider and full canopy stay framed
+      const kiteLookBlend = kite.isLooping || board.isAirborne ? 0.42 : 0.35;
       this.desiredTarget
         .copy(this.riderPos)
         .lerp(this.kitePos, kiteLookBlend)
-        .addScaledVector(this.boardFwd, 2.2);
-      this.desiredTarget.y = Math.max(this.desiredTarget.y, board.position.y + 1.4);
+        .addScaledVector(this.boardFwd, 1.8);
+      this.desiredTarget.y = Math.max(this.desiredTarget.y, board.position.y + 2.2);
 
-      desiredFov = 58 + Math.min(8, board.speedMs * 0.35 + pullback * 0.35);
+      desiredFov = 62 + Math.min(8, board.speedMs * 0.3 + pullback * 0.35);
       posLambda = 4.8;
       targetLambda = 7.0;
     } else if (this.mode === 'cinematic') {
