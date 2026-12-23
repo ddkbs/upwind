@@ -63,26 +63,24 @@ export function createInitialBoardState(spot: SpotConfig): BoardState {
  * Creates the initial rider state aligned with the board.
  */
 export function createInitialRiderState(board: BoardState): RiderState {
-  const harnessPos: Vec3 = {
-    x: board.position.x,
-    y: board.position.y + 1.05,
-    z: board.position.z,
-  };
-  const barPos: Vec3 = {
-    x: harnessPos.x + 0.45,
-    y: harnessPos.y + 0.15,
-    z: harnessPos.z,
-  };
-  const headPos: Vec3 = {
-    x: board.position.x,
-    y: board.position.y + 1.72,
-    z: board.position.z,
-  };
+  const leanAngleRad = 0.18;
+  const fwd: Vec3 = { x: Math.cos(board.headingRad), y: 0, z: Math.sin(board.headingRad) };
+  const right: Vec3 = { x: -Math.sin(board.headingRad), y: 0, z: Math.cos(board.headingRad) };
+  const bodyAxis = normalize({
+    x: right.x * Math.sin(leanAngleRad),
+    y: Math.max(0.25, Math.cos(leanAngleRad)),
+    z: right.z * Math.sin(leanAngleRad),
+  });
+
+  const harnessPos = addScaled(board.position, bodyAxis, 1.05);
+  const barDir = normalize({ x: fwd.x * 0.5 - right.x * 0.6, y: 0.62, z: fwd.z * 0.5 - right.z * 0.6 });
+  const barPos = addScaled(harnessPos, barDir, 0.42);
+  const headPos = addScaled(board.position, bodyAxis, 1.72);
 
   return {
     posture: 'riding',
     stance: 'regular',
-    leanAngleRad: 0.18,
+    leanAngleRad,
     kneeFlex: 0.3,
     torsoTwistRad: 0,
     barSheeting: 0.55,
@@ -158,7 +156,8 @@ function updateRiderKinematics(
   const harnessPos = addScaled(board.position, bodyAxis, 1.05);
   const toKiteVec = sub(kite.position, harnessPos);
   const toKiteDir = length(toKiteVec) > 0.1 ? normalize(toKiteVec) : { x: fwd.x, y: 0.5, z: fwd.z };
-  const barPos = addScaled(harnessPos, toKiteDir, 0.45);
+  const barReachM = lerp(0.56, 0.3, barSheeting);
+  const barPos = addScaled(harnessPos, toKiteDir, barReachM);
   const headPos = addScaled(board.position, bodyAxis, 1.72);
 
   return {
@@ -459,8 +458,8 @@ export function stepBoard(
     const upwindAlign = dot(fwd, upwindDir); // 1 = dead upwind, 0 = crosswind, -1 = dead downwind
     let targetYawRate = 0;
     if (Math.abs(manualEdge) > 0.05) {
-      // Prevent turning past close-hauled limit (~42 deg upwind of beam reach)
-      const upwindTurnScale = manualEdge > 0 ? smoothstep(0.72, 0.35, upwindAlign) : 1.0;
+      // Prevent turning past realistic twin-tip close-hauled limit (~28 deg upwind of beam reach)
+      const upwindTurnScale = manualEdge > 0 ? smoothstep(0.48, 0.22, upwindAlign) : 1.0;
       targetYawRate = manualEdge * upwindSign * 1.45 * upwindTurnScale;
     } else if (input.mode === 'simple') {
       // Gentle heading stabilization toward slight upwind tack (~14 deg upwind of crosswind)
@@ -500,12 +499,12 @@ export function stepBoard(
     const fKiteLat = kite.pullForce.x * nextRight.x + kite.pullForce.z * nextRight.z;
 
     // Hydrodynamic keel/rail lift redirects lateral kite tension into upwind/forward drive
-    const keelDriveFactor = 0.28 * edgeGrip * smoothstep(0.4, 3.5, Math.max(0, vFwd));
+    const keelDriveFactor = 0.34 * edgeGrip * smoothstep(0.4, 3.5, Math.max(0, vFwd));
     const fKeelDrive = Math.abs(fKiteLat) * keelDriveFactor;
 
     // Planing forward drag: 0.5 * rho_w * Cd * A * vFwd^2 + low-speed skin friction
-    const cdArea = 0.0105 + 0.0075 * edgeGrip;
-    const fDragFwd = -0.5 * WATER_DENSITY * cdArea * vFwd * Math.abs(vFwd) - 16 * vFwd;
+    const cdArea = 0.0085 + 0.006 * edgeGrip;
+    const fDragFwd = -0.5 * WATER_DENSITY * cdArea * vFwd * Math.abs(vFwd) - 14 * vFwd;
 
     // Lateral hydrodynamic rail + 4-fin resistance (strongly prevents downwind leeway)
     const latStiffness = 220 + 680 * edgeGrip * (0.6 + 0.28 * Math.abs(vFwd));
@@ -615,9 +614,14 @@ export function stepBoard(
         if (!input.jumpHeld) {
           popCharge = 0;
         }
-        // Visual pitch & heel roll on water
+        // Visual pitch & heel roll on water (conforming to wave face normal)
+        const waveLatSlopeRad = Math.atan2(dot(waveNormal, nextRight), Math.max(0.2, waveNormal.y));
         const targetPitch = clamp(waveSlopeRad * 0.75 + 0.03 + 0.015 * Math.min(speedMs, 12), -0.45, 0.55);
-        const targetRoll = clamp(upwindSign * (0.12 + 0.48 * edgeGrip), -0.68, 0.68);
+        const targetRoll = clamp(
+          upwindSign * (0.12 + 0.48 * edgeGrip) + waveLatSlopeRad * 0.55,
+          -0.68,
+          0.68,
+        );
         pitchRad = lerp(pitchRad, targetPitch, clamp(safeDt * 10, 0, 1));
         rollRad = lerp(rollRad, targetRoll, clamp(safeDt * 9, 0, 1));
 
