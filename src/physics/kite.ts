@@ -9,6 +9,7 @@ import {
   length,
   lerp,
   normalize,
+  rotateAroundAxis,
   scale,
   smoothstep,
   sub,
@@ -339,6 +340,20 @@ export function stepKite(
   let up = state.up;
   let right = state.right;
 
+  // Ensure initial forward is unit-length and tangent to the tether sphere
+  const initFwdProj = sub(forward, scale(radial, dot(forward, radial)));
+  if (length(initFwdProj) > 1e-4) {
+    forward = normalize(initFwdProj);
+  } else {
+    const initAngles = extractSphericalAngles(radial, frame, azimuthRad);
+    forward = orientationFromSpherical(
+      initAngles.azimuthRad,
+      initAngles.elevationRad,
+      rollRad,
+      frame,
+    ).forward;
+  }
+
   const subDt = safeDt / SUBSTEPS;
 
   for (let step = 0; step < SUBSTEPS; step++) {
@@ -350,35 +365,36 @@ export function stepKite(
     azimuthRad = angles.azimuthRad;
     elevationRad = angles.elevationRad;
 
-    const basis = orientationFromSpherical(
-      azimuthRad,
-      elevationRad,
-      rollRad,
-      frame,
-    );
-    radial = basis.radial;
-    forward = basis.forward;
-    up = basis.up;
-    right = basis.right;
+    const { eElev, eAz } = sphericalBasis(azimuthRad, elevationRad, frame);
+
+    // Parallel-transport forward onto the tangent plane of radial (singularity-free at zenith)
+    const fwdTan = sub(forward, scale(radial, dot(forward, radial)));
+    forward = length(fwdTan) > 1e-4 ? normalize(fwdTan) : eElev;
+    up = radial;
+    right = normalize(cross(up, forward));
 
     // Apparent wind at the kite
     const vApp = sub(windVelAtKite, vel);
     const vAppMag = length(vApp);
     const vAppDir = vAppMag > 1e-4 ? scale(vApp, 1 / vAppMag) : frame.dw;
 
-    // Steering dynamics
+    // Steering dynamics: rotate forward smoothly around radial axis
     const windAuthority = clamp(vAppMag / 9.5, 0.4, 1.85);
     const sheetAuthority = lerp(0.75, 1.18, sheet);
     const targetTurnRate = steer * spec.turnRateRadS * windAuthority * sheetAuthority;
     turnRateRadS = lerp(turnRateRadS, targetTurnRate, clamp(subDt * 14, 0, 1));
 
-    // Gentle natural zenith stability only when bar is neutral and kite is high
+    // Gentle natural zenith stability when bar is neutral, fading out near zenith pole
+    const currentRoll = Math.atan2(dot(forward, eAz), dot(forward, eElev));
     const autoStabilize =
       (1 - smoothstep(0.05, 0.25, Math.abs(steer))) *
-      smoothstep(0.55, 1.05, elevationRad);
-    rollRad = wrapAngle(
-      rollRad + turnRateRadS * subDt - wrapAngle(rollRad) * autoStabilize * 0.45 * subDt,
-    );
+      smoothstep(0.55, 1.05, elevationRad) *
+      (1 - smoothstep(1.32, 1.46, elevationRad));
+    const deltaRoll = turnRateRadS * subDt - currentRoll * autoStabilize * 0.45 * subDt;
+
+    forward = normalize(rotateAroundAxis(forward, radial, deltaRoll));
+    right = normalize(cross(radial, forward));
+    rollRad = wrapAngle(Math.atan2(dot(forward, eAz), dot(forward, eElev)));
 
     // Track kite loop progress when steering hard
     if (Math.abs(steer) > 0.72) {
@@ -404,8 +420,11 @@ export function stepKite(
     const rawLiftDir = cross(right, vAppDir);
     const rawLiftLen = length(rawLiftDir);
     let liftDir = rawLiftLen > 1e-4 ? scale(rawLiftDir, 1 / rawLiftLen) : radial;
-    if (dot(liftDir, radial) < 0) {
-      liftDir = scale(liftDir, -1);
+    // Prevent discontinuous 180-deg flip: if canopy sees reverse flow, clamp radial component >= 0
+    const liftRadComp = dot(liftDir, radial);
+    if (liftRadComp < 0) {
+      const liftTanOnly = sub(liftDir, scale(radial, liftRadComp));
+      liftDir = length(liftTanOnly) > 1e-4 ? normalize(liftTanOnly) : radial;
     }
 
     const liftForce = scale(liftDir, liftN);
@@ -443,7 +462,7 @@ export function stepKite(
     if (radialDw < 0.04) {
       nextRadial = normalize(addScaled(nextRadial, frame.dw, 0.04 - radialDw));
     }
-    // Cap slightly below exact 90° zenith pole to avoid gimbal flip
+    // Cap slightly below exact 90° zenith pole to keep spherical telemetry well-conditioned
     if (nextRadial.y > 0.996) {
       const horiz = v3(nextRadial.x, 0, nextRadial.z);
       const hLen = length(horiz);
@@ -453,34 +472,38 @@ export function stepKite(
 
     pos = addScaled(harnessPos, nextRadial, spec.lineLengthM);
 
+    // Parallel-transport forward to nextRadial tangent plane
+    const nextFwdTan = sub(forward, scale(nextRadial, dot(forward, nextRadial)));
+    if (length(nextFwdTan) > 1e-4) {
+      forward = normalize(nextFwdTan);
+    }
+
     // Keep kite velocity tangent to the tether sphere (plus harness motion)
     const postRelVel = sub(vel, harnessVel);
     const postVRad = dot(postRelVel, nextRadial);
     vel = sub(vel, scale(nextRadial, postVRad));
 
-    // Recompute centripetal + aerodynamic tether tension
+    // Recompute centripetal + aerodynamic tether tension (no artificial loop multiplier)
     const postTanVel = sub(vel, harnessVel);
     const tanSpeedSq = dot(postTanVel, postTanVel);
     const centripetalN = (spec.massKg * tanSpeedSq) / spec.lineLengthM;
-    const loopBoost = isLooping ? 1.25 : 1.0;
-    lineTensionN = Math.max(0, (radialForceMag + centripetalN) * loopBoost);
+    lineTensionN = Math.max(0, radialForceMag + centripetalN);
     radial = nextRadial;
   }
 
-  // Final spherical angles and orthonormal basis
+  // Final spherical angles and orthonormal basis (preserving parallel-transported forward)
   const finalAngles = extractSphericalAngles(radial, frame, azimuthRad);
   azimuthRad = finalAngles.azimuthRad;
   elevationRad = finalAngles.elevationRad;
 
-  const finalBasis = orientationFromSpherical(
-    azimuthRad,
-    elevationRad,
-    rollRad,
-    frame,
+  const finalSpherical = sphericalBasis(azimuthRad, elevationRad, frame);
+  const finalFwdTan = sub(forward, scale(radial, dot(forward, radial)));
+  forward = length(finalFwdTan) > 1e-4 ? normalize(finalFwdTan) : finalSpherical.eElev;
+  up = normalize(radial);
+  right = normalize(cross(up, forward));
+  rollRad = wrapAngle(
+    Math.atan2(dot(forward, finalSpherical.eAz), dot(forward, finalSpherical.eElev)),
   );
-  forward = finalBasis.forward;
-  up = finalBasis.up;
-  right = finalBasis.right;
 
   // Check for water impact
   const isCrashed = pos.y <= waterHeightAtKite + WATER_CRASH_CLEARANCE_M;
