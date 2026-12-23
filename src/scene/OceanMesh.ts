@@ -328,15 +328,17 @@ void main() {
   float crestTrigger = smoothstep(0.66, 0.22, vJacobian) * smoothstep(0.12, 0.75, vWaveHeight + 0.25);
   float crestFoam = smoothstep(0.36, 0.68, lacyPattern + crestTrigger * 0.58) * crestTrigger;
 
-  // 2. Shorebreak surf lines rolling parallel to uShoreZ
+  // 2. Shorebreak surf lines restricted to true beach proximity (never striping shallow lagoons)
   float offshore = vWorldPos.z - uShoreZ;
-  float shoreZone = smoothstep(-0.3, 0.55, offshore) * (1.0 - smoothstep(1.9, 3.6, depth));
-  float surfWave = 0.5 + 0.5 * sin(offshore * 1.15 + uTime * 2.15 + foamNoise * 3.2);
-  float shoreRibbon = pow(surfWave, 2.2) * shoreZone;
+  float beachProximity = 1.0 - smoothstep(10.0, 24.0, offshore);
+  float shoreZone = smoothstep(-0.3, 0.55, offshore) * (1.0 - smoothstep(1.6, 3.2, depth)) * beachProximity;
+  float warpedOffshore = offshore + (foamNoise - 0.5) * 4.5 + sin(vWorldPos.x * 0.045) * 1.4;
+  float surfWave = 0.5 + 0.5 * sin(warpedOffshore * 0.85 + uTime * 1.9);
+  float shoreRibbon = pow(surfWave, 2.6) * shoreZone;
   float swashEdge = smoothstep(0.95, 0.0, abs(offshore - 0.65 - 0.55 * sin(uTime * 1.35 + vWorldPos.x * 0.07))) * smoothstep(-0.5, 0.1, offshore);
   float shoreFoam = clamp(
-    smoothstep(0.32, 0.66, lacyPattern + shoreRibbon * 0.55) * (0.45 + 0.55 * shoreRibbon) * shoreZone +
-    swashEdge * smoothstep(0.28, 0.62, fineLace + 0.32) * 0.85,
+    smoothstep(0.36, 0.70, lacyPattern + shoreRibbon * 0.52) * (0.35 + 0.65 * shoreRibbon) * shoreZone +
+    swashEdge * smoothstep(0.28, 0.62, fineLace + 0.32) * 0.82,
     0.0,
     1.0
   );
@@ -344,11 +346,11 @@ void main() {
   // 3. Outer reef breaker line when uIsLagoon > 0.5
   float reefFoam = 0.0;
   if (uIsLagoon > 0.5) {
-    float reefDist = (offshore - 110.0) / 14.0;
+    float reefWarp = (foamNoise - 0.5) * 14.0 + sin(vWorldPos.x * 0.028) * 4.5;
+    float reefDist = (offshore + reefWarp - 110.0) / 11.0;
     float reefBand = exp(-reefDist * reefDist);
-    float reefPulse = 0.55 + 0.45 * sin(offshore * 0.45 + uTime * 1.7 + foamNoise * 3.8);
-    float reefTrigger = reefBand * (0.45 + 0.55 * smoothstep(0.05, 0.55, vWaveHeight)) * reefPulse;
-    reefFoam = smoothstep(0.34, 0.68, lacyPattern + reefTrigger * 0.55) * reefTrigger;
+    float reefTrigger = reefBand * (0.35 + 0.65 * smoothstep(0.05, 0.45, vWaveHeight));
+    reefFoam = smoothstep(0.38, 0.72, lacyPattern + reefTrigger * 0.55) * reefTrigger;
   }
 
   // 4. Board wake / splash trail around uRiderPos and uWakePoints
