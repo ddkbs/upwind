@@ -323,4 +323,59 @@ describe('kite aerodynamics', () => {
       assertValidKiteState(kite);
     }
   });
+
+  it('flies smoothly across zenith (11 -> 12 -> 1 o-clock) without gimbal snapping', () => {
+    let kite = createInitialKiteState(harnessPos, 0, CORE_XR_10M);
+    // Climb to high elevation near zenith first
+    for (let i = 0; i < 180; i++) {
+      kite = stepKite(kite, harnessPos, harnessVel, wind20kt, 0, 0.55, false, 0, 1 / 60, CORE_XR_10M);
+    }
+    expect(kite.azimuthRad).toBeLessThan(0);
+    expect(kite.elevationRad).toBeGreaterThan(1.25);
+
+    let maxFwdAngleStepDeg = 0;
+    let prevFwd = kite.forward;
+    for (let i = 0; i < 120; i++) {
+      kite = stepKite(kite, harnessPos, harnessVel, wind20kt, 0.4, 0.55, false, 0, 1 / 60, CORE_XR_10M);
+      const stepRad = Math.acos(Math.max(-1, Math.min(1, dot(kite.forward, prevFwd))));
+      maxFwdAngleStepDeg = Math.max(maxFwdAngleStepDeg, (stepRad * 180) / Math.PI);
+      prevFwd = kite.forward;
+      assertValidKiteState(kite);
+    }
+
+    expect(kite.azimuthRad).toBeGreaterThan(0.2);
+    expect(maxFwdAngleStepDeg).toBeLessThan(6.0);
+  });
+
+  it('produces physically realistic line tension at zenith, cruising power zone, and hard kite loops', () => {
+    // Zenith parked at 20 kts
+    let zenith = createInitialKiteState(harnessPos, 0, CORE_XR_10M);
+    for (let i = 0; i < 180; i++) {
+      zenith = stepKite(zenith, harnessPos, harnessVel, wind20kt, 0, 0.55, false, 0, 1 / 60, CORE_XR_10M);
+    }
+    expect(zenith.lineTensionN).toBeGreaterThan(250);
+    expect(zenith.lineTensionN).toBeLessThan(900);
+
+    // Kite loop from el = 0.75 rad (must not crash and peak tension stays physically realistic)
+    const el0 = 0.75;
+    let loopKite: KiteState = {
+      ...createInitialKiteState(harnessPos, 0, CORE_XR_10M),
+      position: v3(
+        harnessPos.x + Math.cos(el0) * CORE_XR_10M.lineLengthM,
+        harnessPos.y + Math.sin(el0) * CORE_XR_10M.lineLengthM,
+        harnessPos.z,
+      ),
+      azimuthRad: 0,
+      elevationRad: el0,
+      rollRad: 0,
+    };
+    let peakLoopTension = 0;
+    for (let i = 0; i < 180; i++) {
+      loopKite = stepKite(loopKite, harnessPos, harnessVel, wind20kt, 1.0, 0.65, false, 0, 1 / 60, CORE_XR_10M);
+      peakLoopTension = Math.max(peakLoopTension, loopKite.lineTensionN);
+      expect(loopKite.isCrashed).toBe(false);
+    }
+    expect(peakLoopTension).toBeGreaterThan(1500);
+    expect(peakLoopTension).toBeLessThan(3400);
+  });
 });

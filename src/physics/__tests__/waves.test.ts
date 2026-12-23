@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SPOT_LIST, SPOT_PRESETS } from '../../spots/presets';
 import type { SpotConfig } from '../../types';
-import { length } from '../vec3';
+import { dot, length, normalize } from '../vec3';
 import {
   GRAVITY,
   MAX_WAVES,
@@ -159,5 +159,47 @@ describe('waves & bathymetry', () => {
     const amps = getEffectiveWaveAmplitudes(SPOT_PRESETS['sandy-beach']);
     expect(amps).toHaveLength(MAX_WAVES);
     expect(amps[0]).toBeCloseTo(SPOT_PRESETS['sandy-beach'].waves[0]!.amplitude, 5);
+  });
+
+  it('matches analytical wave normal sign and direction against numerical finite differences', () => {
+    const eps = 1e-3;
+    for (const spot of SPOT_LIST) {
+      for (let i = 0; i < 12; i++) {
+        const x = i * 8.7;
+        const z = spot.shoreZ + 65 + i * 3.5;
+        const t = i * 0.65;
+
+        const center = sampleOcean(x, z, t, spot);
+        const dhdx =
+          (sampleOcean(x + eps, z, t, spot).height - sampleOcean(x - eps, z, t, spot).height) /
+          (2 * eps);
+        const dhdz =
+          (sampleOcean(x, z + eps, t, spot).height - sampleOcean(x, z - eps, t, spot).height) /
+          (2 * eps);
+
+        const fdNormal = normalize({ x: -dhdx, y: 1, z: -dhdz });
+        expect(center.normal.y).toBeGreaterThan(0);
+        expect(dot(center.normal, fdNormal)).toBeGreaterThan(0.97);
+        if (Math.abs(dhdx) > 0.02) {
+          expect(Math.sign(center.normal.x)).toBe(Math.sign(-dhdx));
+        }
+        if (Math.abs(dhdz) > 0.02) {
+          expect(Math.sign(center.normal.z)).toBe(Math.sign(-dhdz));
+        }
+      }
+    }
+  });
+
+  it('caps total Gerstner steepness so extreme wave configs never invert normals or self-intersect', () => {
+    const extremeSpot: SpotConfig = {
+      ...SPOT_PRESETS['rocky-coast'],
+      waves: SPOT_PRESETS['rocky-coast'].waves.map((w) => ({ ...w, steepness: 0.4 })),
+    };
+
+    for (let i = 0; i < 20; i++) {
+      const sample = sampleOcean(i * 4.2, extremeSpot.shoreZ + 90 + i * 2.1, i * 0.3, extremeSpot);
+      expect(sample.normal.y).toBeGreaterThan(0.1);
+      expect(length(sample.normal)).toBeCloseTo(1, 5);
+    }
   });
 });

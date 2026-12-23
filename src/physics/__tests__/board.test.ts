@@ -8,7 +8,7 @@ import {
   stepBoard,
 } from '../board';
 import { createDefaultControlInput } from '../controls';
-import { dot } from '../vec3';
+import { dot, length, sub } from '../vec3';
 
 const FLAT_WAVE: WaveSample = {
   height: 0,
@@ -235,5 +235,64 @@ describe('board hydrodynamics, wave riding, jumping, and crashes', () => {
       assertNoNaNs(board, `step${i}.board`);
       assertNoNaNs(rider, `step${i}.rider`);
     }
+  });
+
+  it('maintains 10-18 kt planing speed while carving upwind without over-pinching', () => {
+    const windDirRad = 0;
+    const upwindDir: Vec3 = { x: -1, y: 0, z: 0 };
+    const testSpot: SpotConfig = { ...spot, windDirectionRad: windDirRad };
+
+    let board = createInitialBoardState(testSpot);
+    let rider = createInitialRiderState(board);
+    // 900 N kite parked at ~2 o'clock (az = +0.85, el = 0.72)
+    const az = 0.85;
+    const el = 0.72;
+    const kite = makeKite(
+      {
+        x: Math.cos(el) * Math.cos(az) * 900,
+        y: Math.sin(el) * 900,
+        z: Math.cos(el) * Math.sin(az) * 900,
+      },
+      { x: 10, y: 15, z: board.position.z + 18 },
+    );
+    const input = { ...createDefaultControlInput('pro'), edge: 0.75 };
+
+    for (let i = 0; i < 360; i++) {
+      const res = stepBoard(board, rider, kite, FLAT_WAVE, input, windDirRad, testSpot, 1 / 60);
+      board = res.board;
+      rider = res.rider;
+    }
+
+    expect(board.speedKnots).toBeGreaterThan(10.0);
+    expect(board.speedKnots).toBeLessThan(18.5);
+    expect(dot(board.velocity, upwindDir)).toBeGreaterThan(2.0);
+  });
+
+  it('keeps harnessPos, headPos, and sheeting barPos kinematically consistent with board and leanAngleRad', () => {
+    const board = createInitialBoardState(spot);
+    const initRider = createInitialRiderState(board);
+    expect(length(sub(initRider.harnessPos, board.position))).toBeCloseTo(1.05, 4);
+    expect(length(sub(initRider.headPos, board.position))).toBeCloseTo(1.72, 4);
+
+    const kite = makeKite({ x: 240, y: 340, z: 540 }, { x: 10, y: 15, z: board.position.z + 18 });
+    let sheetOutRider = initRider;
+    let sheetInRider = initRider;
+    let bOut = board;
+    let bIn = board;
+    for (let i = 0; i < 60; i++) {
+      const rOut = stepBoard(bOut, sheetOutRider, kite, FLAT_WAVE, { ...createDefaultControlInput('pro'), sheet: 0.05 }, spot.windDirectionRad, spot, 1 / 60);
+      bOut = rOut.board;
+      sheetOutRider = rOut.rider;
+
+      const rIn = stepBoard(bIn, sheetInRider, kite, FLAT_WAVE, { ...createDefaultControlInput('pro'), sheet: 0.95 }, spot.windDirectionRad, spot, 1 / 60);
+      bIn = rIn.board;
+      sheetInRider = rIn.rider;
+    }
+
+    expect(length(sub(sheetInRider.harnessPos, bIn.position))).toBeCloseTo(1.05, 3);
+    expect(length(sub(sheetInRider.headPos, bIn.position))).toBeCloseTo(1.72, 3);
+    const reachOut = length(sub(sheetOutRider.barPos, sheetOutRider.harnessPos));
+    const reachIn = length(sub(sheetInRider.barPos, sheetInRider.harnessPos));
+    expect(reachIn).toBeLessThan(reachOut - 0.12);
   });
 });

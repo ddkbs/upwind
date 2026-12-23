@@ -59,4 +59,50 @@ describe('KitesurfSimulation integration', () => {
 
     expect(peakHeight).toBeGreaterThan(1.2);
   });
+
+  it('tracks airborne tricks, fires onTrickLanded, and records actual peak jump height in bestJumpM', () => {
+    const landedLabels: string[] = [];
+    const sim = new KitesurfSimulation('lagoon-reef', undefined, {
+      onTrickLanded: (trick) => landedLabels.push(trick.label),
+    });
+    const input = { ...createDefaultControlInput('simple'), sheet: 0.85 };
+
+    for (let i = 0; i < 240; i++) {
+      sim.stepFixed(FIXED_DT, input);
+    }
+    for (let i = 0; i < 60; i++) {
+      sim.stepFixed(FIXED_DT, { ...input, jumpHeld: true, sheet: 0.95 });
+    }
+    sim.stepFixed(FIXED_DT, { ...input, jumpHeld: false, jumpTriggered: true, sheet: 0.95 });
+
+    let peakHeight = 0;
+    for (let i = 0; i < 420; i++) {
+      const s = sim.stepFixed(FIXED_DT, { ...input, sheet: 0.9 });
+      peakHeight = Math.max(peakHeight, s.board.heightAboveWater);
+    }
+
+    const end = sim.getState();
+    expect(peakHeight).toBeGreaterThan(2.0);
+    expect(landedLabels.length).toBeGreaterThanOrEqual(1);
+    expect(end.totalScore).toBeGreaterThan(0);
+    expect(end.bestJumpM).toBeGreaterThan(2.0);
+  });
+
+  it('maintains smooth planing speed and keeps windWindowPos normalized during default freeriding', () => {
+    const sim = new KitesurfSimulation('sandy-beach');
+    const input = createDefaultControlInput('simple');
+
+    for (let i = 0; i < 120 * 10; i++) {
+      const s = sim.stepFixed(FIXED_DT, input);
+      expect(s.windWindowPos.x).toBeGreaterThanOrEqual(-1);
+      expect(s.windWindowPos.x).toBeLessThanOrEqual(1);
+      expect(s.windWindowPos.y).toBeGreaterThanOrEqual(0);
+      expect(s.windWindowPos.y).toBeLessThanOrEqual(1);
+    }
+
+    const end = sim.getState();
+    expect(end.board.speedKnots).toBeGreaterThan(8.0);
+    expect(end.kite.isCrashed).toBe(false);
+    expect(end.rider.posture).not.toBe('crashing');
+  });
 });
