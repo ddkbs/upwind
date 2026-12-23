@@ -551,7 +551,7 @@ export class OceanMesh {
     sunDir: THREE.Vector3,
     skyHorizon: THREE.Color,
     skyZenith: THREE.Color,
-    wakePoints: WakePoint[]
+    wakePoints: readonly WakePoint[]
   ): void {
     if (this.disposed) return;
 
