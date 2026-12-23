@@ -1,0 +1,140 @@
+import * as THREE from 'three';
+import type { CameraMode, SimulationState, SpotConfig, Vec3 } from '../types';
+import { sampleOcean } from '../physics/waves';
+import { SkyAndLighting } from './SkyAndLighting';
+import { OceanMesh } from './OceanMesh';
+import { CoastlineMesh } from './CoastlineMesh';
+import { KiteMesh } from './KiteMesh';
+import { RiderMesh } from './RiderMesh';
+import { SpraySystem } from './SpraySystem';
+import { CameraRig } from './CameraRig';
+
+export class SceneController {
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly scene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+
+  private readonly container: HTMLElement;
+  private readonly sky: SkyAndLighting;
+  private readonly ocean: OceanMesh;
+  private readonly coastline: CoastlineMesh;
+  private readonly kiteMesh: KiteMesh;
+  private readonly riderMesh: RiderMesh;
+  private readonly spray: SpraySystem;
+  private readonly cameraRig: CameraRig;
+  private readonly riderVec = new THREE.Vector3();
+  private readonly resizeObserver: ResizeObserver;
+
+  constructor(container: HTMLElement, initialSpot: SpotConfig) {
+    this.container = container;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+
+    const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
+    this.camera = new THREE.PerspectiveCamera(58, aspect, 0.25, 2800);
+
+    this.sky = new SkyAndLighting(this.scene);
+    this.sky.updateSpot(initialSpot, this.renderer);
+
+    this.ocean = new OceanMesh(initialSpot);
+    this.scene.add(this.ocean.mesh);
+
+    this.coastline = new CoastlineMesh(initialSpot);
+    this.scene.add(this.coastline.group);
+
+    this.kiteMesh = new KiteMesh();
+    this.scene.add(this.kiteMesh.group);
+
+    this.riderMesh = new RiderMesh();
+    this.scene.add(this.riderMesh.group);
+
+    this.spray = new SpraySystem();
+    this.scene.add(this.spray.group);
+
+    this.cameraRig = new CameraRig();
+
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(container);
+    window.addEventListener('resize', this.handleResize);
+  }
+
+  private readonly handleResize = (): void => {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  public applySpot(spot: SpotConfig): void {
+    this.sky.updateSpot(spot, this.renderer);
+    this.ocean.updateSpot(spot);
+    this.coastline.rebuildForSpot(spot);
+  }
+
+  public setCameraMode(mode: CameraMode): void {
+    this.cameraRig.setMode(mode);
+  }
+
+  public getCameraMode(): CameraMode {
+    return this.cameraRig.getMode();
+  }
+
+  public triggerSplash(pos: Vec3, intensity: number): void {
+    this.spray.triggerSplash(pos, intensity);
+  }
+
+  public render(state: SimulationState, spot: SpotConfig, dt: number): void {
+    this.riderVec.set(state.board.position.x, state.board.position.y, state.board.position.z);
+
+    this.sky.update(state.time, this.riderVec);
+    this.spray.update(state.board, state.rider, state.windDirectionRad, state.windKnots, dt);
+
+    const skyColors = this.sky.getSkyColors();
+    this.ocean.update(
+      state.time,
+      this.riderVec,
+      state.windDirectionRad,
+      this.sky.getSunDirection(),
+      skyColors.horizon,
+      skyColors.zenith,
+      this.spray.getWakePoints(),
+    );
+
+    this.kiteMesh.update(state.kite, state.lines, state.time);
+    this.riderMesh.update(state.board, state.rider, state.lines, state.time);
+
+    const waveAtCam = sampleOcean(this.camera.position.x, this.camera.position.z, state.time, spot);
+    this.cameraRig.update(this.camera, state, waveAtCam.height, dt);
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  public dispose(): void {
+    window.removeEventListener('resize', this.handleResize);
+    this.resizeObserver.disconnect();
+    this.sky.dispose();
+    this.ocean.dispose();
+    this.coastline.dispose();
+    this.kiteMesh.dispose();
+    this.riderMesh.dispose();
+    this.spray.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
