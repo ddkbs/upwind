@@ -90,8 +90,15 @@ export function sampleOcean(x: number, z: number, time: number, spot: SpotConfig
     };
   }
 
-  // Cap steepness scaling so sum(q_i) stays below breaking fold-over limit even on outer reef kickers
-  const steepnessScale = Math.min(ampScale, 1.55);
+  // Cap steepness scaling so sum(q_i) <= 0.85 (positive Jacobian, no crest self-intersection)
+  const count = Math.min(spot.waves.length, MAX_WAVES);
+  let totalBaseSteepness = 0;
+  for (let i = 0; i < count; i++) {
+    const w = spot.waves[i];
+    if (w) totalBaseSteepness += Math.max(0, w.steepness);
+  }
+  const maxSafeSteepnessScale = totalBaseSteepness > 1e-6 ? 0.85 / totalBaseSteepness : 1.55;
+  const steepnessScale = Math.min(ampScale, 1.55, maxSafeSteepnessScale);
   const dispersionDepth = Math.max(depth, 0.35);
 
   let height = 0;
@@ -108,7 +115,6 @@ export function sampleOcean(x: number, z: number, time: number, spot: SpotConfig
   let by = 0;
   let bz = 1;
 
-  const count = Math.min(spot.waves.length, MAX_WAVES);
   for (let i = 0; i < count; i++) {
     const w = spot.waves[i];
     if (!w) continue;
