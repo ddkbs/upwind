@@ -14,6 +14,7 @@ export interface TrickTrackingState {
   maxYawRad: number;
   didKiteLoop: boolean;
   grabsUsed: Set<GrabType>;
+  rollSign?: number;
 }
 
 export interface TrickEvaluationResult {
@@ -197,13 +198,17 @@ export function evaluateTricks(
       return { activeTrick: null, completedTrick: null };
     }
 
+    const effectiveRollSign =
+      prevState.rollSign !== undefined && prevState.rollSign !== 0
+        ? prevState.rollSign
+        : rider.airRollRad;
     const components = buildAirborneComponents(
       prevState.peakHeightM,
       prevState.maxRollRad,
       prevState.maxYawRad,
       prevState.didKiteLoop,
       prevState.grabsUsed,
-      rider.airRollRad,
+      effectiveRollSign,
     );
 
     return {

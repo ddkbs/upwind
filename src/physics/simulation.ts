@@ -15,7 +15,7 @@ import { createInitialKiteState, stepKite } from './kite';
 import { solveLineSet } from './lines';
 import { createInitialBoardState, createInitialRiderState, stepBoard } from './board';
 import { evaluateTricks, type TrickTrackingState } from './tricks';
-import { clamp, cross, length, normalize, sub } from './vec3';
+import { add, clamp, cross, dot, length, normalize, scale, smoothstep, sub } from './vec3';
 
 export const FIXED_DT = 1 / 120;
 const MAX_FRAME_DT = 0.05;
@@ -36,6 +36,7 @@ function makeTrickTracker(): TrickTrackingState {
     maxYawRad: 0,
     didKiteLoop: false,
     grabsUsed: new Set(),
+    rollSign: 0,
   };
 }
 
@@ -66,7 +67,7 @@ export class KitesurfSimulation {
 
     const rider = createInitialRiderState(board);
     const kite = createInitialKiteState(rider.harnessPos, spot.windDirectionRad, this.spec);
-    const barRightAxis = this.computeBarRightAxis(rider.barPos, kite.position);
+    const barRightAxis = this.computeBarRightAxis(rider.barPos, kite.position, kite.right);
     const lines = solveLineSet(rider.barPos, barRightAxis, rider.barSteer, kite, this.spec);
 
     return {
@@ -90,11 +91,75 @@ export class KitesurfSimulation {
     };
   }
 
-  private computeBarRightAxis(barCenter: Vec3, kitePos: Vec3): Vec3 {
+  private computeBarRightAxis(barCenter: Vec3, kitePos: Vec3, fallbackRight: Vec3): Vec3 {
     const toKite = sub(kitePos, barCenter);
     const dir = length(toKite) > 1e-4 ? normalize(toKite) : { x: 1, y: 0, z: 0 };
     const right = cross(dir, WORLD_UP);
-    return length(right) > 1e-4 ? normalize(right) : { x: 0, y: 0, z: 1 };
+    return length(right) > 1e-3 ? normalize(right) : fallbackRight;
+  }
+
+  /**
+   * Gentle Simple-mode kite-trim assist when the rider is on water with neutral steer:
+   * trims the kite toward the riding window (~1:30-2:00 on starboard tack, ~10:00-10:30 on port)
+   * so default freeriding maintains smooth planing speed instead of stalling at 12 o'clock.
+   */
+  private computeSimpleModeSteerAssist(prevState: SimulationState, input: ControlInput): number {
+    if (
+      input.mode !== 'simple' ||
+      Math.abs(input.steer) >= 0.05 ||
+      prevState.board.isAirborne ||
+      prevState.rider.posture === 'crashing' ||
+      prevState.kite.isCrashed
+    ) {
+      return input.steer;
+    }
+
+    const dw: Vec3 = {
+      x: Math.cos(prevState.windDirectionRad),
+      y: 0,
+      z: Math.sin(prevState.windDirectionRad),
+    };
+    const cw: Vec3 = { x: -dw.z, y: 0, z: dw.x };
+    const boardFwd: Vec3 = {
+      x: Math.cos(prevState.board.headingRad),
+      y: 0,
+      z: Math.sin(prevState.board.headingRad),
+    };
+    const tackSign = dot(boardFwd, cw) >= 0 ? 1 : -1;
+
+    // Target riding window position: ~1:45 / 10:15 (az = +-0.72 rad, el = 0.78 rad)
+    const targetAz = tackSign * 0.72;
+    const targetEl = 0.78;
+    const cosEl = Math.cos(targetEl);
+    const targetRadial: Vec3 = {
+      x: cosEl * (Math.cos(targetAz) * dw.x + Math.sin(targetAz) * cw.x),
+      y: Math.sin(targetEl),
+      z: cosEl * (Math.cos(targetAz) * dw.z + Math.sin(targetAz) * cw.z),
+    };
+
+    const kite = prevState.kite;
+    const radial = kite.up;
+    const toTarget = sub(targetRadial, radial);
+    const toTargetTan = sub(toTarget, {
+      x: radial.x * dot(toTarget, radial),
+      y: radial.y * dot(toTarget, radial),
+      z: radial.z * dot(toTarget, radial),
+    });
+    const dist = length(toTargetTan);
+
+    // Smoothly blend between flying toward target park spot and pointing nose up to park cleanly
+    const eElevRaw = sub(WORLD_UP, scale(radial, radial.y));
+    const eElev = length(eElevRaw) > 1e-4 ? normalize(eElevRaw) : kite.forward;
+    const toTargetBlend = smoothstep(0.08, 0.45, dist);
+    const toTargetDir = dist > 1e-4 ? scale(toTargetTan, 1 / dist) : eElev;
+    const desiredDir = normalize(
+      add(scale(eElev, 1 - toTargetBlend), scale(toTargetDir, toTargetBlend)),
+    );
+
+    const sinErr = dot(cross(kite.forward, desiredDir), radial);
+    const cosErr = dot(kite.forward, desiredDir);
+    const angleErr = Math.atan2(sinErr, cosErr);
+    return clamp(angleErr * 0.5, -0.55, 0.55);
   }
 
   public getState(): SimulationState {
@@ -179,12 +244,13 @@ export class KitesurfSimulation {
     );
 
     // 3. Step Core LEI kite aerodynamics
+    const effectiveSteer = this.computeSimpleModeSteerAssist(prevState, input);
     const kite = stepKite(
       prevState.kite,
       prevState.rider.harnessPos,
       prevState.board.velocity,
       kiteWind.velocity,
-      input.steer,
+      effectiveSteer,
       input.sheet,
       input.relaunchTriggered,
       kiteWave.height,
@@ -207,12 +273,39 @@ export class KitesurfSimulation {
     const { board, rider, crashedNow, crashReason, landedJumpHeightM } = boardStep;
 
     // 5. Solve 4-line high-Y catenary geometry
-    const barRightAxis = this.computeBarRightAxis(rider.barPos, kite.position);
+    const barRightAxis = this.computeBarRightAxis(rider.barPos, kite.position, kite.right);
     const lines = solveLineSet(rider.barPos, barRightAxis, rider.barSteer, kite, this.spec);
 
-    // 6. Evaluate tricks & combos
+    // 6. Evaluate tricks & combos, then advance persistent airborne trick tracker
     const landedCleanly = !crashedNow && landedJumpHeightM > 0;
     const trickRes = evaluateTricks(this.trickTracker, board, rider, kite, landedCleanly, dt);
+
+    if (board.isAirborne) {
+      this.trickTracker.wasAirborne = true;
+      this.trickTracker.peakHeightM = Math.max(
+        this.trickTracker.peakHeightM,
+        board.heightAboveWater,
+      );
+      this.trickTracker.maxRollRad = Math.max(
+        this.trickTracker.maxRollRad,
+        Math.abs(rider.airRollRad),
+      );
+      this.trickTracker.maxYawRad = Math.max(
+        this.trickTracker.maxYawRad,
+        Math.abs(rider.airYawRad),
+      );
+      if (Math.abs(rider.airRollRad) > 0.15) {
+        this.trickTracker.rollSign = Math.sign(rider.airRollRad);
+      }
+      if (kite.isLooping || Math.abs(kite.loopProgressRad) >= Math.PI * 1.5) {
+        this.trickTracker.didKiteLoop = true;
+      }
+      if (rider.grab !== 'none') {
+        this.trickTracker.grabsUsed.add(rider.grab);
+      }
+    } else if (this.trickTracker.wasAirborne) {
+      this.trickTracker = makeTrickTracker();
+    }
 
     // 7. Update callouts, jump peak, score, and callbacks
     let lastTrick = prevState.lastTrick;
@@ -233,8 +326,11 @@ export class KitesurfSimulation {
       this.callbacks.onTrickLanded?.(trickRes.completedTrick);
     }
 
-    if (landedCleanly && landedJumpHeightM > bestJumpM) {
-      bestJumpM = landedJumpHeightM;
+    const actualLandedPeakM = landedCleanly
+      ? Math.max(prevState.currentJumpPeakM, landedJumpHeightM)
+      : 0;
+    if (actualLandedPeakM > bestJumpM) {
+      bestJumpM = actualLandedPeakM;
     }
 
     if (crashedNow) {
