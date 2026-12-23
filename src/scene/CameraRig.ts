@@ -1,0 +1,201 @@
+import * as THREE from 'three';
+import type { CameraMode, SimulationState } from '../types';
+
+const MIN_WAVE_CLEARANCE_M = 0.85;
+
+function dampFactor(lambda: number, dt: number): number {
+  return 1 - Math.exp(-lambda * Math.max(0, dt));
+}
+
+export class CameraRig {
+  private mode: CameraMode = 'chase';
+  private initialized = false;
+  private cinematicPhase = 0;
+
+  private readonly currentPos = new THREE.Vector3();
+  private readonly currentTarget = new THREE.Vector3();
+  private currentFov = 58;
+
+  // Scratch vectors to avoid per-frame allocations
+  private readonly desiredPos = new THREE.Vector3();
+  private readonly desiredTarget = new THREE.Vector3();
+  private readonly riderPos = new THREE.Vector3();
+  private readonly kitePos = new THREE.Vector3();
+  private readonly headPos = new THREE.Vector3();
+  private readonly barPos = new THREE.Vector3();
+  private readonly dwDir = new THREE.Vector3();
+  private readonly cwDir = new THREE.Vector3();
+  private readonly boardFwd = new THREE.Vector3();
+  private readonly toKite = new THREE.Vector3();
+
+  public setMode(mode: CameraMode): void {
+    this.mode = mode;
+  }
+
+  public getMode(): CameraMode {
+    return this.mode;
+  }
+
+  public update(
+    camera: THREE.PerspectiveCamera,
+    state: SimulationState,
+    waveHeightAtCam: number,
+    dt: number,
+  ): void {
+    const safeDt = Math.max(0, Math.min(dt, 0.05));
+    const { board, rider, kite } = state;
+
+    this.riderPos.set(board.position.x, board.position.y + 0.9, board.position.z);
+    this.kitePos.set(kite.position.x, kite.position.y, kite.position.z);
+    this.headPos.set(rider.headPos.x, rider.headPos.y, rider.headPos.z);
+    this.barPos.set(rider.barPos.x, rider.barPos.y, rider.barPos.z);
+
+    // Wind-window basis: dw = downwind (where kite flies), cw = crosswind
+    const dwX = Math.cos(state.windDirectionRad);
+    const dwZ = Math.sin(state.windDirectionRad);
+    this.dwDir.set(dwX, 0, dwZ);
+    this.cwDir.set(-dwZ, 0, dwX);
+
+    this.boardFwd.set(
+      Math.cos(board.headingRad),
+      0,
+      Math.sin(board.headingRad),
+    );
+    this.toKite.subVectors(this.kitePos, this.riderPos);
+    const kiteDist = Math.max(1, this.toKite.length());
+    this.toKite.divideScalar(kiteDist);
+
+    let desiredFov = 58;
+    let posLambda = 5.5;
+    let targetLambda = 7.5;
+
+    if (this.mode === 'chase') {
+      // Pull back smoothly during Big Air jumps and Kite Loops
+      const airPullback = Math.min(10, Math.max(0, board.heightAboveWater - 0.8) * 1.15);
+      const loopPullback = kite.isLooping ? 4.5 : 0;
+      const pullback = airPullback + loopPullback;
+
+      const upwindDist = 10.5 + pullback * 0.72;
+      const trailDist = 3.8 + pullback * 0.28;
+      const camHeight = 3.4 + Math.max(0, board.heightAboveWater) * 0.42 + pullback * 0.16;
+
+      this.desiredPos
+        .copy(this.riderPos)
+        .addScaledVector(this.dwDir, -upwindDist)
+        .addScaledVector(this.boardFwd, -trailDist);
+      this.desiredPos.y = Math.max(
+        board.position.y + camHeight,
+        waveHeightAtCam + MIN_WAVE_CLEARANCE_M,
+      );
+
+      // Look ahead of rider and angled upward toward kite so both stay framed naturally
+      const kiteLookBlend = kite.isLooping ? 0.36 : 0.27;
+      this.desiredTarget
+        .copy(this.riderPos)
+        .lerp(this.kitePos, kiteLookBlend)
+        .addScaledVector(this.boardFwd, 2.2);
+      this.desiredTarget.y = Math.max(this.desiredTarget.y, board.position.y + 1.4);
+
+      desiredFov = 58 + Math.min(8, board.speedMs * 0.35 + pullback * 0.35);
+      posLambda = 4.8;
+      targetLambda = 7.0;
+    } else if (this.mode === 'cinematic') {
+      // Sweeping low-angle surf-drone camera skimming near the ocean surface
+      this.cinematicPhase += safeDt * 0.22;
+      const sweepAngle = Math.sin(this.cinematicPhase) * 0.82;
+      const radius = 12.0 + Math.min(6, Math.max(0, board.heightAboveWater) * 0.75);
+
+      const offsetX =
+        (-this.dwDir.x * Math.cos(sweepAngle) + this.cwDir.x * Math.sin(sweepAngle)) *
+        radius;
+      const offsetZ =
+        (-this.dwDir.z * Math.cos(sweepAngle) + this.cwDir.z * Math.sin(sweepAngle)) *
+        radius;
+
+      this.desiredPos.set(
+        this.riderPos.x + offsetX,
+        waveHeightAtCam + 1.65 + Math.max(0, board.heightAboveWater) * 0.35,
+        this.riderPos.z + offsetZ,
+      );
+
+      this.desiredTarget
+        .copy(this.riderPos)
+        .lerp(this.kitePos, 0.24)
+        .addScaledVector(this.boardFwd, 1.8);
+      this.desiredTarget.y += 0.6;
+
+      desiredFov = 54;
+      posLambda = 3.2;
+      targetLambda = 5.5;
+    } else if (this.mode === 'pov') {
+      // Helmet-cam view from rider.headPos looking toward bar, kite & approaching waves
+      this.desiredPos
+        .copy(this.headPos)
+        .addScaledVector(this.toKite, 0.16);
+      this.desiredPos.y += 0.08;
+
+      this.desiredTarget
+        .copy(this.barPos)
+        .lerp(this.kitePos, 0.42)
+        .addScaledVector(this.boardFwd, 4.5);
+
+      desiredFov = 74;
+      posLambda = 18.0;
+      targetLambda = 12.0;
+    } else {
+      // 'kite' mode: wide wind-window view framing full 22m lines + rider + Core XR canopy
+      const upwindDist = 23.0 + Math.max(0, board.heightAboveWater) * 0.8;
+      const sideOffset = -5.5;
+
+      this.desiredPos
+        .copy(this.riderPos)
+        .addScaledVector(this.dwDir, -upwindDist)
+        .addScaledVector(this.cwDir, sideOffset);
+      this.desiredPos.y = Math.max(
+        board.position.y + 8.5 + Math.max(0, board.heightAboveWater) * 0.5,
+        waveHeightAtCam + MIN_WAVE_CLEARANCE_M,
+      );
+
+      // Center on the midpoint between rider and kite canopy
+      this.desiredTarget.copy(this.riderPos).lerp(this.kitePos, 0.52);
+
+      desiredFov = 62;
+      posLambda = 3.8;
+      targetLambda = 5.8;
+    }
+
+    // Enforce wave-surface clearance on desired position
+    const minY = waveHeightAtCam + MIN_WAVE_CLEARANCE_M;
+    if (this.desiredPos.y < minY) {
+      this.desiredPos.y = minY;
+    }
+
+    if (!this.initialized) {
+      this.currentPos.copy(this.desiredPos);
+      this.currentTarget.copy(this.desiredTarget);
+      this.currentFov = desiredFov;
+      this.initialized = true;
+    } else {
+      this.currentPos.lerp(this.desiredPos, dampFactor(posLambda, safeDt));
+      this.currentTarget.lerp(
+        this.desiredTarget,
+        dampFactor(targetLambda, safeDt),
+      );
+      this.currentFov +=
+        (desiredFov - this.currentFov) * dampFactor(5.0, safeDt);
+    }
+
+    // Hard wave-clearance clamp after damping so camera NEVER clips underwater
+    if (this.currentPos.y < minY) {
+      this.currentPos.y = minY;
+    }
+
+    camera.position.copy(this.currentPos);
+    camera.lookAt(this.currentTarget);
+
+    if (Math.abs(camera.fov - this.currentFov) > 0.01) {
+      camera.fov = this.currentFov;
+      camera.updateProjectionMatrix();
+    }
+  }
+}
