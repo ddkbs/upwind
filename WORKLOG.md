@@ -17,7 +17,7 @@
 - **Personalisierbarer Stealth-Black-Kite & 3D-Realismus-Critic (`KiteThemes.ts`, `KiteMesh.ts`, `OceanMesh.ts`, `CoastlineMesh.ts`, `Hud.ts`)**:
   - **5 Kite-Colorways** live im Clay-Settings-Menü wählbar (glossy Clay-Marble-Swatches, `localStorage`-persistiert), Standard: **Stealth Black** (matte Carbon/Obsidian-Canopy mit 1024 px Ripstop + 128 px Weave-Bump-Map, glänzende Carbon/Aluula-Leading-Edge, Titan-Nahtringe, Scalloped Trailing Edge, Bridle-Pulleys).
   - **Critical 3D Realism Critic**: Echtes 3D-Harness-zu-Bar-Rig (Chicken Loop, QR-Cuff, Swivel, 3D-Depower-Rope & Trim-Cleat), tieferer Ozean-Wellental-AO + Kapillar-Glints + türkiser Schaum-Übergang, glatte Küstenklippen ohne `flatShading`.
-  - **Browser-QA**: 0 Konsolen-/Shader-Fehler; POV-Mount nach Screenshot-Fund sauber nach vorn auf Stirnhöhe (`(0, 0.29, -0.06)`) verschoben, sodass kein Torso-Halsring mehr ins Bild clippt.
+  - **Browser-QA**: 0 Konsolen-/Shader-Fehler; Bar + Chicken Loop + Depower-Rope 1:1 am visuellen Trapez-Haken verankert (Hände greifen die Bar jetzt ohne Lücke), POV-Nachziehlag entfernt (`currentPos.copy(desiredPos)`), Kamera vor Halskragen platziert (kein Torso-Clipping) und Blickwinkel auf Bar + Wellen + Kite geankert.
 - **Verifikation**: `npm run build` + **51/51 Vitest-Tests** grün, Clay-HUD-Controls & `README.md` aktualisiert.
 
 ## 2026-12-23
