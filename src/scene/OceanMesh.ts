@@ -209,6 +209,28 @@ vec3 noiseGrad(vec2 p) {
   return vec3(val, grad);
 }
 
+float capLifeCorner(vec2 id, float t, float chance) {
+  float h2 = hash21(id + 17.3);
+  float period = 5.0 + h2 * 5.0;
+  float cyc = t / period + h2 * 11.0;
+  float ph = fract(cyc);
+  float roll = hash21(id + floor(cyc) * 3.17);
+  float on = step(roll, chance);
+  // Birth in ~6 % of the cycle, then long decay
+  return on * smoothstep(0.0, 0.06, ph) * pow(1.0 - ph, 2.2);
+}
+
+float capLife(vec2 q, float t, float chance) {
+  vec2 i = floor(q);
+  vec2 f = fract(q);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = capLifeCorner(i, t, chance);
+  float b = capLifeCorner(i + vec2(1.0, 0.0), t, chance);
+  float c = capLifeCorner(i + vec2(0.0, 1.0), t, chance);
+  float d = capLifeCorner(i + vec2(1.0, 1.0), t, chance);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 float fbmFoam(vec2 p) {
   float v = 0.0;
   float a = 0.5;
@@ -410,26 +432,32 @@ void main() {
   float wakeFoam = smoothstep(0.26, 0.66, lacyPattern * 0.72 + wakeMask * 0.68) * clamp(wakeMask, 0.0, 1.0);
 
   // 5. Wind-driven whitecaps: absent below ~10 kt, scattered at 20 kt, widespread by 30+ kt.
-  //    Elongated along the wind, concentrated on steeper crests, flickering as they break.
-  float capCover = pow(clamp((uWindKnots - 10.0) / 24.0, 0.0, 1.0), 1.15) * 0.17;
+  //    Small breaking crests locked to wave tops. Each lattice cell has a birth -> decay lifecycle
+  //    (fast flash, slow fade) and re-rolls whether it breaks on every cycle. Lacy edges come from
+  //    noise; thin wind-aligned streaks trail downwind from older breaks and fade out.
+  float capCover = pow(clamp((uWindKnots - 10.0) / 24.0, 0.0, 1.0), 1.15);
   float whitecap = 0.0;
   if (capCover > 0.001 && vAmpScale > 0.35) {
     vec2 wD = normalize(uWindDir + vec2(1e-5, 0.0));
     vec2 wP = vec2(-wD.y, wD.x);
-    // Coarser sampling in the distance keeps patches readable instead of sub-pixel noise
-    float capScale = 1.0 / (1.0 + smoothstep(60.0, 500.0, camDist) * 2.2);
-    vec2 cp = vec2(dot(vWorldPos.xz, wD) * 0.13, dot(vWorldPos.xz, wP) * 0.42) * capScale;
-    float cell = noiseGrad(cp - vec2(uTime * 0.06, 0.0)).x * 0.55 + noiseGrad(cp * 2.1 + 7.3).x * 0.45;
-    float life = 0.62 + 0.38 * sin(uTime * 0.9 + cell * 31.0);
-    float crestBias = smoothstep(-0.25, 0.6, vWaveHeight) * 0.22 + smoothstep(0.85, 0.35, vJacobian) * 0.3;
-    float thr = 0.84 - capCover * 1.9;
-    float capPatch = smoothstep(thr - 0.02, thr + 0.07, cell + crestBias * capCover * 2.0);
-    float lace = smoothstep(0.38, 0.66, fbmFoam(vWorldPos.xz * 1.5 * capScale - foamDrift));
-    whitecap = capPatch * life * (0.25 + 0.75 * lace) * 0.9;
-    // Trailing foam streaks drifting downwind from older caps
-    float streakN = noiseGrad(vec2(dot(vWorldPos.xz, wD) * 0.018, dot(vWorldPos.xz, wP) * 0.30) * capScale + vec2(-uTime * 0.04, 3.0)).x;
-    whitecap += smoothstep(thr - 0.04, thr + 0.1, cell * 0.5 + streakN * 0.55) * 0.35 * smoothstep(0.35, 0.8, lacyPattern) * life;
-    whitecap = clamp(whitecap, 0.0, 1.0) * (1.0 - smoothstep(500.0, 1100.0, camDist));
+    float capScale = 1.0 / (1.0 + smoothstep(60.0, 500.0, camDist) * 1.6);
+    float cellSize = 3.6 / capScale;
+    float chance = 0.18 + capCover * 0.7;
+    vec2 cq = (vWorldPos.xz - wD * (uTime * 2.2)) / cellSize;
+    float breakLife = capLife(cq, uTime, chance);
+    float trailLife = capLife((vWorldPos.xz - wD * (uTime * 2.2 + 5.0 / capScale)) / cellSize, uTime, chance)
+                    + 0.6 * capLife((vWorldPos.xz - wD * (uTime * 2.2 + 10.0 / capScale)) / cellSize, uTime, chance);
+    // Crest lock: only the tops of the steeper wave faces break; noise roughens the edge into lace
+    float edgeN = fbmFoam(vWorldPos.xz * 1.9 * capScale + wD * uTime * 0.5);
+    float crestMask = smoothstep(0.12, 0.48, vWaveHeight + (edgeN - 0.5) * 0.7 + (0.6 - vJacobian) * 0.35);
+    float lace = smoothstep(0.38, 0.68, fbmFoam(vWorldPos.xz * 3.4 * capScale - foamDrift));
+    float cap = breakLife * crestMask * (0.12 + 0.88 * lace);
+    cap = smoothstep(0.08, 0.50, cap);
+    // Thin streaks: stretched along the wind, narrow across it
+    float sN = noiseGrad(vec2(dot(vWorldPos.xz, wD) * 0.07 - uTime * 0.35, dot(vWorldPos.xz, wP) * 2.1) * capScale).x
+             * 0.65 + noiseGrad(vec2(dot(vWorldPos.xz, wD) * 0.19, dot(vWorldPos.xz, wP) * 4.4) * capScale + 5.0).x * 0.35;
+    float streak = smoothstep(0.50, 0.70, sN) * smoothstep(0.1, 0.6, trailLife) * 0.55 * (1.0 - cap);
+    whitecap = clamp(cap + streak, 0.0, 1.0) * (1.0 - smoothstep(500.0, 1100.0, camDist));
   }
 
   // Fade micro-foam gracefully toward the distant horizon to avoid harsh noise
