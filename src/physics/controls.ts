@@ -104,7 +104,7 @@ export class KeyboardController {
    * Advances input smoothing by dt seconds and returns the frame's ControlInput.
    * One-shot triggers (jumpTriggered, relaunchTriggered) are consumed on read.
    */
-  public update(dt: number): ControlInput {
+  public update(dt: number, _airborne = false): ControlInput {
     const safeDt = clamp(dt, 0, 0.1);
 
     // Steering: A/ArrowLeft (-1) vs D/ArrowRight (+1)

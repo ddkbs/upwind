@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import type { CameraMode, ControlMode, KiteThemeId, SpotId } from './types';
 import { KitesurfSimulation } from './physics/simulation';
-import { KeyboardController } from './physics/controls';
+import { InputManager } from './input/InputManager';
 import { SceneController } from './scene/SceneController';
 import { loadSavedKiteTheme, saveKiteTheme } from './scene/KiteThemes';
 import { SoundEngine } from './audio/SoundEngine';
@@ -27,7 +27,18 @@ function bootstrap(): void {
 
   const initialKiteTheme = loadSavedKiteTheme();
   sceneController = new SceneController(root, sim.getSpot(), initialKiteTheme);
-  const controls = new KeyboardController('simple');
+  const cycleCamera = (): void => {
+    const current = sceneController?.getCameraMode() ?? 'chase';
+    const nextIdx = (CAMERA_CYCLE.indexOf(current) + 1) % CAMERA_CYCLE.length;
+    sceneController?.setCameraMode(CAMERA_CYCLE[nextIdx] ?? 'chase');
+  };
+  let hudRef: Hud | null = null;
+  const controls = new InputManager('simple', {
+    isBlocked: () => hudRef?.isTutorialOpen() ?? false,
+    onAction: (action) => {
+      if (action === 'cycleCamera') cycleCamera();
+    },
+  });
 
   const hud = new Hud(root, {
     onSpotChange: (spotId: SpotId) => {
@@ -59,21 +70,7 @@ function bootstrap(): void {
       controls.setPaused(open);
     },
   });
-
-  // C key cycles camera modes cleanly
-  const onGlobalKeyDown = (e: KeyboardEvent): void => {
-    if (e.repeat || hud.isTutorialOpen()) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-
-    if (e.code === 'KeyC') {
-      const current = sceneController?.getCameraMode() ?? 'chase';
-      const nextIdx = (CAMERA_CYCLE.indexOf(current) + 1) % CAMERA_CYCLE.length;
-      const nextMode = CAMERA_CYCLE[nextIdx] ?? 'chase';
-      sceneController?.setCameraMode(nextMode);
-    }
-  };
-  window.addEventListener('keydown', onGlobalKeyDown);
+  hudRef = hud;
 
   // Clean animation loop
   let lastTimeMs = performance.now();
@@ -84,7 +81,7 @@ function bootstrap(): void {
     const dt = Math.min(Math.max((nowMs - lastTimeMs) / 1000, 0), 0.05);
     lastTimeMs = nowMs;
 
-    const input = controls.update(dt);
+    const input = controls.update(dt, { airborne: sim.getState().board.isAirborne });
     const state = sim.step(dt, input);
     const spot = sim.getSpot();
 
@@ -116,7 +113,6 @@ function bootstrap(): void {
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
       cancelAnimationFrame(rafId);
-      window.removeEventListener('keydown', onGlobalKeyDown);
       controls.dispose();
       hud.dispose();
       sound.dispose();
