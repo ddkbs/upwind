@@ -1817,15 +1817,15 @@ export class RiderMesh {
     outLookHint: THREE.Vector3,
   ): void {
     this.group.updateMatrixWorld(true);
-    // Slightly behind/above neck-eye origin so shoulders, arms, control bar, and twin-tip frame naturally
-    outPos.set(0, 0.21, 0.24);
+    // Mounted cleanly at forehead/brow height slightly forward of the neck collar (zero torso-rim clipping)
+    outPos.set(0, 0.29, -0.06);
     this.head.localToWorld(outPos);
 
     // True body up axis from torso world transform (flips/rolls with 360s, 720s, and saltos!)
     outUp.set(0, 1, 0).transformDirection(this.torso.matrixWorld).normalize();
 
-    // Forward-downward gaze across bar & waves along torso forward (-Z) + travel direction (+X * stanceSign)
-    outLookHint.set(this.stanceSign * 3.4, -0.55, -5.8);
+    // Forward-downward gaze across arms, control bar, approaching waves, and kite
+    outLookHint.set(this.stanceSign * 3.8, -0.35, -6.5);
     this.torso.localToWorld(outLookHint);
   }
 
