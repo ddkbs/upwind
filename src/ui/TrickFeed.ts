@@ -56,6 +56,10 @@ export class TrickFeed {
     pts.textContent = landing.points > 0 ? `+${Math.round(landing.points).toLocaleString('en-US')}` : '0';
 
     toast.append(marble, name, grade, pts);
+    this.show(toast);
+  }
+
+  private show(toast: HTMLDivElement): void {
     this.el.prepend(toast);
     requestAnimationFrame(() => toast.classList.add('is-in'));
 
@@ -68,6 +72,22 @@ export class TrickFeed {
       (c) => !c.classList.contains('is-out'),
     ) as HTMLElement[];
     for (const extra of toasts.slice(MAX_TOASTS)) this.dismiss(extra);
+  }
+
+  /** Toast for a completed challenge: same pill, perfect-green marble. */
+  public pushChallenge(title: string): void {
+    const toast = document.createElement('div');
+    toast.className = 'hud-toast grade-perfect';
+    const marble = document.createElement('span');
+    marble.className = 'hud-toast-marble';
+    const name = document.createElement('span');
+    name.className = 'hud-toast-name';
+    name.textContent = title;
+    const tag = document.createElement('span');
+    tag.className = 'hud-toast-grade';
+    tag.textContent = 'Challenge complete';
+    toast.append(marble, name, tag);
+    this.show(toast);
   }
 
   public dispose(): void {

@@ -1205,3 +1205,126 @@ body,
     transform: none;
   }
 }
+/* Challenges: collapsed pill in the top-left cluster, list unfolds below it */
+.hud-challenges {
+  position: relative;
+  pointer-events: auto;
+}
+
+.hud-challenges[hidden] {
+  display: none;
+}
+
+.hud-challenges-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px 0 11px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--clay-surface);
+  box-shadow: var(--clay-shadow);
+  color: var(--clay-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.hud-challenges-pill:focus-visible {
+  outline: 2px solid var(--clay-text);
+  outline-offset: 2px;
+}
+
+.hud-challenges-marble {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 62% 30%, #A4F2D6 0%, transparent 46%),
+    radial-gradient(circle at 40% 70%, #5FDDB4 0%, #2FB39A 100%);
+  opacity: 0.45;
+  transition: opacity var(--clay-duration) var(--clay-ease);
+}
+
+.hud-challenges.is-complete .hud-challenges-marble,
+.hud-challenges.is-open .hud-challenges-marble {
+  opacity: 1;
+}
+
+.hud-challenges-count {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.hud-challenges-list {
+  position: absolute;
+  top: 44px;
+  left: 0;
+  z-index: 2;
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  width: 268px;
+  max-width: calc(100vw - 24px);
+  margin: 0;
+  padding: 14px 16px;
+  list-style: none;
+  background: var(--clay-surface);
+  border-radius: 22px;
+  box-shadow: var(--clay-shadow);
+}
+
+.hud-challenges.is-open .hud-challenges-list {
+  display: flex;
+}
+
+.hud-challenge {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+
+.hud-challenge-title {
+  font-size: 13px;
+}
+
+.hud-challenge-detail {
+  color: var(--clay-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-challenge-bar,
+.sum-challenge-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.hud-challenge-bar > span,
+.sum-challenge-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--clay-muted);
+}
+
+.hud-challenge.is-done .hud-challenge-bar > span,
+.sum-challenge.is-done .sum-challenge-bar > span {
+  background: #5FDDB4;
+}
+
+.hud-challenge.is-done .hud-challenge-title {
+  color: var(--clay-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-challenges-marble {
+    transition: none;
+  }
+}
+

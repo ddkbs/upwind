@@ -2,6 +2,8 @@ import './styles.css';
 import { TutorialOverlay } from './TutorialOverlay';
 import { ScorePill } from './ScorePill';
 import { TrickFeed } from './TrickFeed';
+import { ChallengePill } from './ChallengePill';
+import { ChallengeTracker } from '../game/challenges';
 import { WIPEOUT_BANNER, bannerLingerMs } from './bannerState';
 import { SummaryPanel, type SummaryData } from './SummaryPanel';
 import { EMPTY_STATS, type LandingInfo, type SessionExtras, type SessionStats } from './sessionTypes';
@@ -86,6 +88,9 @@ export class Hud {
   private readonly bannerEl: HTMLDivElement;
   private readonly scorePill = new ScorePill();
   private readonly trickFeed = new TrickFeed();
+  private readonly challengePill = new ChallengePill();
+  private challenges: ChallengeTracker | null = null;
+  private lastSimTime = 0;
   private summary: SummaryPanel | null = null;
   private lastState: (SimulationState & SessionExtras) | null = null;
   private bestTrick = { name: '', points: 0 };
@@ -165,7 +170,7 @@ export class Hud {
 
     const topLeft = document.createElement('div');
     topLeft.className = 'hud-top-left';
-    topLeft.append(telemetry, this.scorePill.el);
+    topLeft.append(telemetry, this.scorePill.el, this.challengePill.el);
 
     // 2. Top-center Trick / Crash Banner
     this.bannerEl = document.createElement('div');
@@ -658,9 +663,40 @@ export class Hud {
     };
   }
 
+  private challengeInput(extras: SimulationState & SessionExtras) {
+    return {
+      stats: this.currentStats(extras),
+      totalScore: this.debugTotal ?? extras.totalScore ?? 0,
+      combo: extras.combo ?? 0,
+    };
+  }
+
+  private spotChallenges(spotId: string) {
+    return SPOT_LIST.find((sp) => sp.id === spotId)?.challenges ?? [];
+  }
+
+  private updateChallenges(state: SimulationState, extras: SimulationState & SessionExtras): void {
+    const spotId = state.spotId;
+    if (!this.challenges || this.challenges.getSpotId() !== spotId) {
+      this.challenges = new ChallengeTracker(spotId, this.spotChallenges(spotId));
+    } else if (state.time < this.lastSimTime) {
+      this.challenges.resetSession();
+    }
+    this.lastSimTime = state.time;
+    const input = this.challengeInput(extras);
+    for (const def of this.challenges.update(input, extras.lastLanding)) {
+      this.trickFeed.pushChallenge(def.title);
+    }
+    this.challengePill.update(this.challenges.snapshot(input));
+  }
+
   /** Dev helpers (exposed as window.__upwindHud in dev builds). */
   public debugLanding(landing: LandingInfo): void {
     this.trickFeed.push(landing);
+  }
+
+  public debugChallenge(title = 'Jump 8 m'): void {
+    this.trickFeed.pushChallenge(title);
   }
 
   public debugSession(stats: SessionStats, totalScore?: number): void {
@@ -721,6 +757,7 @@ export class Hud {
     this.scorePill.update(extras.totalScore ?? 0, extras.combo ?? 1);
     this.trickFeed.update(extras.lastLanding);
     this.trackSession(extras);
+    this.updateChallenges(state, extras);
 
     // 2. Trick / crash banner: live while airborne, lingers briefly after, then fades
     const nowMs = performance.now();
@@ -827,6 +864,7 @@ export class Hud {
     document.removeEventListener('keydown', this.handleDocKeyDown);
     this.tutorial.dispose();
     this.trickFeed.dispose();
+    this.challengePill.dispose();
     this.summary?.dispose();
     this.root.remove();
   }
