@@ -11,6 +11,8 @@ import { RiderMesh } from './RiderMesh';
 import { SpraySystem } from './SpraySystem';
 import { CameraRig, type PovMount } from './CameraRig';
 
+export type QualityLevel = 'low' | 'high';
+
 export class SceneController {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
@@ -35,6 +37,7 @@ export class SceneController {
     lookHint: new THREE.Vector3(),
   };
   private readonly resizeObserver: ResizeObserver;
+  private quality: QualityLevel = 'high';
 
   constructor(
     container: HTMLElement,
@@ -86,6 +89,48 @@ export class SceneController {
     window.addEventListener('resize', this.handleResize);
   }
 
+  /**
+   * Quality preset. 'high' (default): shadows on, pixel ratio cap 2, full instanced detail.
+   * 'low': shadows off, pixel ratio 1, half of the instanced grass/props.
+   */
+  public setQuality(level: QualityLevel): void {
+    this.quality = level;
+    const high = level === 'high';
+    this.renderer.setPixelRatio(high ? Math.min(window.devicePixelRatio || 1, 2) : 1);
+    this.renderer.setSize(
+      this.container.clientWidth || window.innerWidth,
+      Math.max(1, this.container.clientHeight || window.innerHeight),
+    );
+    this.renderer.shadowMap.enabled = high;
+    this.applyQualityToScene(true);
+  }
+
+  public getQuality(): QualityLevel {
+    return this.quality;
+  }
+
+  private applyQualityToScene(recompile = false): void {
+    const high = this.quality === 'high';
+    this.scene.traverse((obj) => {
+      const light = obj as THREE.Light & { castShadow?: boolean };
+      if (light.isLight && 'castShadow' in light) {
+        if (light.userData.baseCastShadow === undefined) light.userData.baseCastShadow = light.castShadow;
+        light.castShadow = high && light.userData.baseCastShadow === true;
+      }
+      const inst = obj as THREE.InstancedMesh;
+      if (inst.isInstancedMesh) {
+        if (inst.userData.baseCount === undefined || inst.userData.baseCount < inst.count) {
+          inst.userData.baseCount = inst.count;
+        }
+        inst.count = high ? inst.userData.baseCount : Math.ceil(inst.userData.baseCount * 0.5);
+      }
+      const mesh = obj as THREE.Mesh;
+      if (recompile && mesh.isMesh && !Array.isArray(mesh.material)) {
+        (mesh.material as THREE.Material).needsUpdate = true;
+      }
+    });
+  }
+
   private readonly handleResize = (): void => {
     const w = this.container.clientWidth || window.innerWidth;
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
@@ -98,6 +143,7 @@ export class SceneController {
     this.sky.updateSpot(spot, this.renderer);
     this.ocean.updateSpot(spot);
     this.coastline.rebuildForSpot(spot);
+    if (this.quality !== 'high') this.applyQualityToScene();
     this.resetView();
   }
 
@@ -142,6 +188,7 @@ export class SceneController {
       skyColors.horizon,
       skyColors.zenith,
       this.spray.getWakePoints(),
+      state.windKnots,
     );
     this.coastline.update(
       state.time,

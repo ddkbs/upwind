@@ -169,6 +169,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyHorizon;
 uniform vec3 uSkyZenith;
 uniform vec2 uWindDir;
+uniform float uWindKnots;
 uniform vec3 uRiderPos;
 uniform int uWakeCount;
 uniform vec4 uWakePoints[MAX_WAKE_POINTS]; // x, z, age, intensity
@@ -312,7 +313,7 @@ void main() {
   float thinCrest = smoothstep(-0.08, 0.95, vWaveHeight) * (0.42 + 0.45 * (1.0 - baseN.y) + 0.38 * crestPinch);
   float sssMask = (backLight * 0.88 + 0.24 * NdotL) * thinCrest * smoothstep(0.02, 0.45, L.y);
   vec3 sssTint = mix(uShallowColor, vec3(0.05, 0.95, 0.74), 0.62);
-  refractedColor += sssTint * uSunColor * sssMask * 1.05;
+  refractedColor += sssTint * uSunColor * sssMask * 0.62;
 
   // Analytical sky reflection via Schlick Fresnel (clamped for grazing wave micro-masking)
   vec3 R = reflect(-V, N);
@@ -322,7 +323,22 @@ void main() {
   skyRefl += uSunColor * sunReflGlow * 0.35;
 
   float fresnel = clamp(0.02 + 0.94 * pow(1.0 - NdotV, 5.0), 0.02, 0.86);
+  // Tame the cyan: pull the refracted body slightly toward its luma, more so with distance
+  float bodyLuma = dot(refractedColor, vec3(0.299, 0.587, 0.114));
+  float farDesat = smoothstep(60.0, 900.0, camDist);
+  refractedColor = mix(vec3(bodyLuma), refractedColor, mix(0.70, 0.5, farDesat));
   vec3 surfaceColor = mix(refractedColor, skyRefl, fresnel);
+
+  // Far-field swell streaks: low-frequency wind-aligned brightness variation so distant water
+  // is not a flat band (fades in where the micro ripples fade out)
+  {
+    vec2 wD = normalize(uWindDir + vec2(1e-5, 0.0));
+    vec2 wP = vec2(-wD.y, wD.x);
+    vec2 sp = vec2(dot(vWorldPos.xz, wD) * 0.0042, dot(vWorldPos.xz, wP) * 0.016);
+    float streak = noiseGrad(sp - vec2(uTime * 0.01, 0.0)).x * 0.6 + noiseGrad(sp * 2.3 + 4.1).x * 0.4;
+    float farBand = smoothstep(90.0, 320.0, camDist) * (1.0 - smoothstep(900.0, 1400.0, camDist));
+    surfaceColor *= 1.0 + (streak - 0.5) * 0.22 * farBand;
+  }
 
   // Tri-lobe GGX sun specular glints (crisp capillary diamonds + tight sparkle + soft sun path)
   float glintFade = 1.0 - smoothstep(25.0, 260.0, camDist);
@@ -393,9 +409,32 @@ void main() {
   float wakeMask = clamp(wakeAccum, 0.0, 1.25);
   float wakeFoam = smoothstep(0.26, 0.66, lacyPattern * 0.72 + wakeMask * 0.68) * clamp(wakeMask, 0.0, 1.0);
 
+  // 5. Wind-driven whitecaps: absent below ~10 kt, scattered at 20 kt, widespread by 30+ kt.
+  //    Elongated along the wind, concentrated on steeper crests, flickering as they break.
+  float capCover = pow(clamp((uWindKnots - 10.0) / 24.0, 0.0, 1.0), 1.15) * 0.17;
+  float whitecap = 0.0;
+  if (capCover > 0.001 && vAmpScale > 0.35) {
+    vec2 wD = normalize(uWindDir + vec2(1e-5, 0.0));
+    vec2 wP = vec2(-wD.y, wD.x);
+    // Coarser sampling in the distance keeps patches readable instead of sub-pixel noise
+    float capScale = 1.0 / (1.0 + smoothstep(60.0, 500.0, camDist) * 2.2);
+    vec2 cp = vec2(dot(vWorldPos.xz, wD) * 0.13, dot(vWorldPos.xz, wP) * 0.42) * capScale;
+    float cell = noiseGrad(cp - vec2(uTime * 0.06, 0.0)).x * 0.55 + noiseGrad(cp * 2.1 + 7.3).x * 0.45;
+    float life = 0.62 + 0.38 * sin(uTime * 0.9 + cell * 31.0);
+    float crestBias = smoothstep(-0.25, 0.6, vWaveHeight) * 0.22 + smoothstep(0.85, 0.35, vJacobian) * 0.3;
+    float thr = 0.84 - capCover * 1.9;
+    float capPatch = smoothstep(thr - 0.02, thr + 0.07, cell + crestBias * capCover * 2.0);
+    float lace = smoothstep(0.38, 0.66, fbmFoam(vWorldPos.xz * 1.5 * capScale - foamDrift));
+    whitecap = capPatch * life * (0.25 + 0.75 * lace) * 0.9;
+    // Trailing foam streaks drifting downwind from older caps
+    float streakN = noiseGrad(vec2(dot(vWorldPos.xz, wD) * 0.018, dot(vWorldPos.xz, wP) * 0.30) * capScale + vec2(-uTime * 0.04, 3.0)).x;
+    whitecap += smoothstep(thr - 0.04, thr + 0.1, cell * 0.5 + streakN * 0.55) * 0.35 * smoothstep(0.35, 0.8, lacyPattern) * life;
+    whitecap = clamp(whitecap, 0.0, 1.0) * (1.0 - smoothstep(500.0, 1100.0, camDist));
+  }
+
   // Fade micro-foam gracefully toward the distant horizon to avoid harsh noise
   float foamDistFade = 1.0 - smoothstep(260.0, 950.0, camDist);
-  float totalFoam = clamp((crestFoam * 0.9 + shoreFoam * 0.92 + reefFoam * 0.88 + wakeFoam) * foamDistFade, 0.0, 1.0);
+  float totalFoam = clamp((crestFoam * 0.9 + shoreFoam * 0.92 + reefFoam * 0.88 + wakeFoam) * foamDistFade + whitecap * 0.85, 0.0, 1.0);
 
   // Submerged aerated turquoise-bubble underlayer for organic foam transitions
   float bubbleUnder = smoothstep(0.06, 0.42, totalFoam) * (1.0 - smoothstep(0.52, 0.88, totalFoam));
@@ -406,7 +445,8 @@ void main() {
   surfaceColor = mix(surfaceColor, foamLit, smoothstep(0.14, 0.86, totalFoam));
 
   // Smooth atmospheric horizon haze matching the sky horizon
-  float fogFactor = 1.0 - exp(-pow(camDist * 0.00142, 1.65));
+  float fogFactor = 1.0 - exp(-pow(camDist * 0.0024, 1.3));
+  fogFactor = max(fogFactor, smoothstep(500.0, 1200.0, camDist));
   float sunHaze = pow(max(dot(-V, L), 0.0), 5.0) * 0.25;
   vec3 horizonFogColor = mix(uSkyHorizon, uSunColor, sunHaze * (1.0 - clamp(L.y, 0.0, 1.0)));
   vec3 finalColor = mix(surfaceColor, horizonFogColor, clamp(fogFactor, 0.0, 1.0));
@@ -508,6 +548,7 @@ export class OceanMesh {
         uSkyHorizon: { value: new THREE.Color('#b5d6e6') },
         uSkyZenith: { value: new THREE.Color('#1a5ba8') },
         uWindDir: { value: new THREE.Vector2(1, 0) },
+        uWindKnots: { value: 15 },
         uRiderPos: { value: new THREE.Vector3(0, 0, 0) },
         uWakeCount: { value: 0 },
         uWakePoints: { value: this.wakeUniforms },
@@ -572,7 +613,8 @@ export class OceanMesh {
     sunDir: THREE.Vector3,
     skyHorizon: THREE.Color,
     skyZenith: THREE.Color,
-    wakePoints: readonly WakePoint[]
+    wakePoints: readonly WakePoint[],
+    windKnots = 15,
   ): void {
     if (this.disposed) return;
 
@@ -589,6 +631,7 @@ export class OceanMesh {
         Math.sin(windDirRad)
       );
     }
+    if (uniforms.uWindKnots) uniforms.uWindKnots.value = windKnots;
     if (uniforms.uSunDir) (uniforms.uSunDir.value as THREE.Vector3).copy(sunDir).normalize();
     if (uniforms.uSkyHorizon) (uniforms.uSkyHorizon.value as THREE.Color).copy(skyHorizon);
     if (uniforms.uSkyZenith) (uniforms.uSkyZenith.value as THREE.Color).copy(skyZenith);
