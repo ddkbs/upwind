@@ -10,8 +10,8 @@ export interface WakePoint {
 
 const MAX_PARTICLES = 960;
 const MAX_WAKE_POINTS = 48;
-const WAKE_SAMPLE_INTERVAL_S = 0.085;
-const WAKE_MAX_AGE_S = 5.5;
+const WAKE_SAMPLE_INTERVAL_S = 0.1;
+const WAKE_MAX_AGE_S = 4.9;
 const GRAVITY = 9.81;
 
 /**
@@ -31,31 +31,16 @@ function createSpraySpriteTexture(): THREE.CanvasTexture | null {
   const cx = size * 0.5;
   const cy = size * 0.5;
 
-  // Soft radial mist core
+  // Small bright droplet: compact core with a short falloff so spray reads as sharp water drops
   const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, cx);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)');
-  grad.addColorStop(0.28, 'rgba(242, 250, 255, 0.68)');
-  grad.addColorStop(0.62, 'rgba(225, 244, 255, 0.24)');
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  grad.addColorStop(0.32, 'rgba(250, 253, 255, 0.92)');
+  grad.addColorStop(0.55, 'rgba(235, 247, 255, 0.35)');
+  grad.addColorStop(0.78, 'rgba(225, 244, 255, 0.05)');
   grad.addColorStop(1.0, 'rgba(220, 242, 255, 0.0)');
 
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
-
-  // Subtle organic micro-droplet speckles inside the soft radius
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-  const droplets: Array<[number, number, number]> = [
-    [0.42, 0.36, 4.5],
-    [0.62, 0.44, 3.8],
-    [0.38, 0.60, 4.2],
-    [0.58, 0.64, 3.2],
-    [0.50, 0.28, 3.0],
-    [0.29, 0.48, 2.8],
-  ];
-  for (const [rx, ry, r] of droplets) {
-    ctx.beginPath();
-    ctx.arc(rx * size, ry * size, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
@@ -71,7 +56,7 @@ const SPRAY_VERTEX_SHADER = /* glsl */ `
     vAlpha = aAlpha;
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
     float dist = max(1.0, -mvPosition.z);
-    gl_PointSize = clamp(aSize * (340.0 / dist), 1.5, 180.0);
+    gl_PointSize = clamp(aSize * (300.0 / dist), 1.5, 90.0);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
@@ -216,8 +201,8 @@ export class SpraySystem {
         upSpeed,
         Math.sin(angle) * radialSpeed,
         isMist ? 0.9 + Math.random() * 0.8 : 0.55 + Math.random() * 0.55,
-        isMist ? 0.55 + Math.random() * 0.4 : 0.22 + Math.random() * 0.24,
-        isMist ? 1.8 : 0.65,
+        isMist ? 0.28 + Math.random() * 0.22 : 0.11 + Math.random() * 0.13,
+        isMist ? 0.8 : 0.3,
         isMist ? 0.42 : 0.72,
       );
     }
@@ -336,8 +321,8 @@ export class SpraySystem {
           upVel,
           vz,
           isFineMist ? 0.75 + Math.random() * 0.55 : 0.42 + Math.random() * 0.38,
-          isFineMist ? 0.38 + Math.random() * 0.3 : 0.16 + Math.random() * 0.18,
-          isFineMist ? 1.4 : 0.55,
+          isFineMist ? 0.2 + Math.random() * 0.16 : 0.09 + Math.random() * 0.1,
+          isFineMist ? 0.6 : 0.25,
           isFineMist ? 0.34 : 0.64,
         );
       }
@@ -361,8 +346,8 @@ export class SpraySystem {
           0.35 + Math.random() * 0.6,
           windDirZ * windMs * (0.75 + Math.random() * 0.35),
           1.1 + Math.random() * 0.9,
-          0.65 + Math.random() * 0.6,
-          1.25,
+          0.36 + Math.random() * 0.32,
+          0.55,
           0.16 + Math.min(0.14, (windKnots - 18) * 0.01),
         );
       }
