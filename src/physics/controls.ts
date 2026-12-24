@@ -16,7 +16,10 @@ export function createDefaultControlInput(mode: ControlMode = 'simple'): Control
     jumpHeld: false,
     jumpTriggered: false,
     rollModifier: false,
+    pitchFlip: 0,
     grab: 'none',
+    boardThrowTriggered: false,
+    jibeTriggered: false,
     relaunchTriggered: false,
     mode,
   };
@@ -35,6 +38,8 @@ export class KeyboardController {
   private edge = 0;
   private pendingJumpTrigger = false;
   private pendingRelaunchTrigger = false;
+  private pendingBoardThrowTrigger = false;
+  private pendingJibeTrigger = false;
   private disposed = false;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
@@ -92,19 +97,22 @@ export class KeyboardController {
     }
 
     // Sheeting: W/ArrowUp sheets in (+), S/ArrowDown sheets out (-)
+    // When Shift is held, W/S instead drive inverted frontflip/backflip saltos cleanly!
+    const rollModifier = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
     const sheetIn = this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp');
     const sheetOut = this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown');
-    const sheetDelta = (sheetIn ? 1 : 0) - (sheetOut ? 1 : 0);
+    const pitchFlip = rollModifier ? (sheetIn ? 1 : 0) - (sheetOut ? 1 : 0) : 0;
+    const sheetDelta = rollModifier ? 0 : (sheetIn ? 1 : 0) - (sheetOut ? 1 : 0);
     if (sheetDelta !== 0) {
       this.targetSheet = clamp(this.targetSheet + sheetDelta * 0.78 * safeDt, MIN_SHEET, MAX_SHEET);
     }
     this.sheet = lerp(this.sheet, this.targetSheet, clamp(safeDt * 11, 0, 1));
 
-    // Board edge carve: Q upwind (+1) vs E downwind (-1)
-    const edgeUpwind = this.keysDown.has('KeyQ');
-    const edgeDownwind = this.keysDown.has('KeyE');
-    const targetEdge = (edgeUpwind ? 1 : 0) - (edgeDownwind ? 1 : 0);
-    this.edge = lerp(this.edge, targetEdge, clamp(safeDt * 8, 0, 1));
+    // Board carve: Q carves left (-1) vs E carves right (+1)
+    const carveLeft = this.keysDown.has('KeyQ');
+    const carveRight = this.keysDown.has('KeyE');
+    const targetEdge = (carveRight ? 1 : 0) - (carveLeft ? 1 : 0);
+    this.edge = lerp(this.edge, targetEdge, clamp(safeDt * 9, 0, 1));
     if (Math.abs(this.edge) < 0.005 && targetEdge === 0) {
       this.edge = 0;
     }
@@ -113,9 +121,6 @@ export class KeyboardController {
     const jumpHeld = this.keysDown.has('Space');
     const jumpTriggered = this.pendingJumpTrigger;
     this.pendingJumpTrigger = false;
-
-    // Shift roll modifier
-    const rollModifier = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
 
     // Grabs: F = Indy, G = Tail, H = Nose
     let grab: GrabType = 'none';
@@ -127,7 +132,11 @@ export class KeyboardController {
       grab = 'nose';
     }
 
-    // One-shot relaunch trigger
+    // One-shot triggers
+    const boardThrowTriggered = this.pendingBoardThrowTrigger;
+    this.pendingBoardThrowTrigger = false;
+    const jibeTriggered = this.pendingJibeTrigger;
+    this.pendingJibeTrigger = false;
     const relaunchTriggered = this.pendingRelaunchTrigger;
     this.pendingRelaunchTrigger = false;
 
@@ -138,7 +147,10 @@ export class KeyboardController {
       jumpHeld,
       jumpTriggered,
       rollModifier,
+      pitchFlip,
       grab,
+      boardThrowTriggered,
+      jibeTriggered,
       relaunchTriggered,
       mode: this.mode,
     };
@@ -168,6 +180,12 @@ export class KeyboardController {
 
     if (e.code === 'KeyR' && !e.repeat) {
       this.pendingRelaunchTrigger = true;
+    }
+    if ((e.code === 'KeyT' || e.code === 'KeyB') && !e.repeat) {
+      this.pendingBoardThrowTrigger = true;
+    }
+    if (e.code === 'KeyX' && !e.repeat) {
+      this.pendingJibeTrigger = true;
     }
 
     this.keysDown.add(e.code);

@@ -29,10 +29,34 @@ export type TrickType =
   | 'megaloop'
   | 'back-roll'
   | 'front-roll'
+  | 'double-back-roll'
+  | 'double-front-roll'
+  | 'triple-spin'
+  | 'backflip'
+  | 'frontflip'
+  | 'double-flip'
+  | 'board-throw'
   | 'indy-grab'
   | 'tail-grab'
   | 'nose-grab'
+  | 'carving-jibe'
   | 'wave-slash';
+
+export type BoardOffPhase = 'attached' | 'throwing' | 'airborne' | 'catching';
+
+export interface BoardOffState {
+  /** True while board is detached from rider's feet */
+  active: boolean;
+  phase: BoardOffPhase;
+  /** Normalized progress [0, 1] through the throw-spin-catch arc */
+  progress: number;
+  /** Board offset relative to rider's board-mount frame (meters) */
+  offset: Vec3;
+  /** 3D tumbling rotation of the detached board (radians) */
+  spinRad: Vec3;
+  /** Number of completed board throws caught in the current jump */
+  throwsCompleted: number;
+}
 
 export interface WaveComponent {
   /** Normalized propagation direction X */
@@ -191,6 +215,10 @@ export interface BoardState {
   sprayIntensity: number;
   /** Board carving direction [-1, 1] */
   carvingDir: number;
+  /** Remaining duration (s) of an active 180-degree carving jibe/transition */
+  jibeTimer: number;
+  /** Target heading (rad) for an active 180-degree carving jibe */
+  jibeTargetHeadingRad: number;
 }
 
 export interface RiderState {
@@ -212,6 +240,8 @@ export interface RiderState {
   airPitchRad: number;
   airYawRad: number;
   airRollRad: number;
+  /** Detached board-off / board-throw state while airborne */
+  boardOff: BoardOffState;
   /** Seconds remaining in wipeout/crash state */
   crashTimer: number;
   /** Reason for the latest crash (for HUD feedback) */
@@ -246,10 +276,16 @@ export interface ControlInput {
   jumpHeld: boolean;
   /** One-shot release/trigger to pop */
   jumpTriggered: boolean;
-  /** Hold Shift while airborne to initiate front/back rolls */
+  /** Hold Shift while airborne to initiate front/back rolls & saltos */
   rollModifier: boolean;
+  /** Pitch salto input while Shift is held airborne (-1 = backflip, +1 = frontflip) */
+  pitchFlip: number;
   /** Requested board grab while airborne */
   grab: GrabType;
+  /** One-shot trigger to throw & catch the board while airborne (T key) */
+  boardThrowTriggered: boolean;
+  /** One-shot trigger to carve a smooth 180-degree jibe/turn on water (X key) */
+  jibeTriggered: boolean;
   /** One-shot reset / water-start */
   relaunchTriggered: boolean;
   /** Simple assist vs full manual pro mode */
