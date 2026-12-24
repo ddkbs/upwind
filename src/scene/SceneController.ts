@@ -7,7 +7,7 @@ import { CoastlineMesh } from './CoastlineMesh';
 import { KiteMesh } from './KiteMesh';
 import { RiderMesh } from './RiderMesh';
 import { SpraySystem } from './SpraySystem';
-import { CameraRig } from './CameraRig';
+import { CameraRig, type PovMount } from './CameraRig';
 
 export class SceneController {
   public readonly renderer: THREE.WebGLRenderer;
@@ -23,6 +23,11 @@ export class SceneController {
   private readonly spray: SpraySystem;
   private readonly cameraRig: CameraRig;
   private readonly riderVec = new THREE.Vector3();
+  private readonly povMount: PovMount = {
+    pos: new THREE.Vector3(),
+    up: new THREE.Vector3(0, 1, 0),
+    lookHint: new THREE.Vector3(),
+  };
   private readonly resizeObserver: ResizeObserver;
 
   constructor(container: HTMLElement, initialSpot: SpotConfig) {
@@ -44,7 +49,7 @@ export class SceneController {
     this.scene = new THREE.Scene();
 
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(58, aspect, 0.25, 2800);
+    this.camera = new THREE.PerspectiveCamera(58, aspect, 0.07, 2800);
 
     this.sky = new SkyAndLighting(this.scene);
     this.sky.updateSpot(initialSpot, this.renderer);
@@ -117,8 +122,14 @@ export class SceneController {
     this.kiteMesh.update(state.kite, state.lines, state.time);
     this.riderMesh.update(state.board, state.rider, state.lines, state.time);
 
+    const isPov = this.cameraRig.getMode() === 'pov';
+    this.riderMesh.setHeadVisible(!isPov);
+    if (isPov) {
+      this.riderMesh.getPovMount(this.povMount.pos, this.povMount.up, this.povMount.lookHint);
+    }
+
     const waveAtCam = sampleOcean(this.camera.position.x, this.camera.position.z, state.time, spot);
-    this.cameraRig.update(this.camera, state, waveAtCam.height, dt);
+    this.cameraRig.update(this.camera, state, waveAtCam.height, dt, isPov ? this.povMount : undefined);
 
     this.renderer.render(this.scene, this.camera);
   }

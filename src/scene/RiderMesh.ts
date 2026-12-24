@@ -1802,6 +1802,33 @@ export class RiderMesh {
     this.orientLimbWithPole(this.rightLowerArm, this.tmpVecB, this.tmpTargetRight, this.tmpPole);
   }
 
+  /** Show/hide the head mesh (hidden in first-person POV so camera sits cleanly inside the body). */
+  public setHeadVisible(visible: boolean): void {
+    this.head.visible = visible;
+  }
+
+  /**
+   * Computes world-space first-person POV camera mount locked to the rider's body
+   * (slightly pulled back at brow/collar level so arms, bar, legs, and board remain in view).
+   */
+  public getPovMount(
+    outPos: THREE.Vector3,
+    outUp: THREE.Vector3,
+    outLookHint: THREE.Vector3,
+  ): void {
+    this.group.updateMatrixWorld(true);
+    // Slightly behind/above neck-eye origin so shoulders, arms, control bar, and twin-tip frame naturally
+    outPos.set(0, 0.21, 0.24);
+    this.head.localToWorld(outPos);
+
+    // True body up axis from torso world transform (flips/rolls with 360s, 720s, and saltos!)
+    outUp.set(0, 1, 0).transformDirection(this.torso.matrixWorld).normalize();
+
+    // Forward-downward gaze across bar & waves along torso forward (-Z) + travel direction (+X * stanceSign)
+    outLookHint.set(this.stanceSign * 3.4, -0.55, -5.8);
+    this.torso.localToWorld(outLookHint);
+  }
+
   public dispose(): void {
     for (const geo of this.disposableGeometries) {
       geo.dispose();

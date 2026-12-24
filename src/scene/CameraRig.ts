@@ -7,6 +7,12 @@ function dampFactor(lambda: number, dt: number): number {
   return 1 - Math.exp(-lambda * Math.max(0, dt));
 }
 
+export interface PovMount {
+  pos: THREE.Vector3;
+  up: THREE.Vector3;
+  lookHint: THREE.Vector3;
+}
+
 export class CameraRig {
   private mode: CameraMode = 'chase';
   private initialized = false;
@@ -14,11 +20,14 @@ export class CameraRig {
 
   private readonly currentPos = new THREE.Vector3();
   private readonly currentTarget = new THREE.Vector3();
+  private readonly currentUp = new THREE.Vector3(0, 1, 0);
   private currentFov = 58;
 
   // Scratch vectors to avoid per-frame allocations
   private readonly desiredPos = new THREE.Vector3();
   private readonly desiredTarget = new THREE.Vector3();
+  private readonly desiredUp = new THREE.Vector3(0, 1, 0);
+  private readonly worldUp = new THREE.Vector3(0, 1, 0);
   private readonly riderPos = new THREE.Vector3();
   private readonly kitePos = new THREE.Vector3();
   private readonly headPos = new THREE.Vector3();
@@ -41,6 +50,7 @@ export class CameraRig {
     state: SimulationState,
     waveHeightAtCam: number,
     dt: number,
+    povMount?: PovMount,
   ): void {
     const safeDt = Math.max(0, Math.min(dt, 0.05));
     const { board, rider, kite } = state;
@@ -128,20 +138,34 @@ export class CameraRig {
       posLambda = 3.2;
       targetLambda = 5.5;
     } else if (this.mode === 'pov') {
-      // Helmet-cam view from rider.headPos looking toward bar, kite & approaching waves
-      this.desiredPos
-        .copy(this.headPos)
-        .addScaledVector(this.toKite, 0.16);
-      this.desiredPos.y += 0.08;
+      // True body-mounted first-person GoPro SuperView POV:
+      // sits slightly back inside the rider's head/brow so shoulders, arms, bar, legs, and board are visible
+      if (povMount) {
+        this.desiredPos.copy(povMount.pos);
+        // Frame bar + arms + approaching waves + kite overhead
+        this.desiredTarget
+          .copy(povMount.lookHint)
+          .lerp(this.barPos, 0.22)
+          .lerp(this.kitePos, kite.isLooping ? 0.28 : 0.16);
 
-      this.desiredTarget
-        .copy(this.barPos)
-        .lerp(this.kitePos, 0.42)
-        .addScaledVector(this.boardFwd, 4.5);
+        // True body roll/flip up-vector during saltos & rolls; HyperSmooth horizon blend on water
+        const bodyUpWeight = board.isAirborne || rider.posture === 'crashing' ? 0.92 : 0.36;
+        this.desiredUp.copy(this.worldUp).lerp(povMount.up, bodyUpWeight).normalize();
+      } else {
+        this.desiredPos
+          .copy(this.headPos)
+          .addScaledVector(this.toKite, -0.22);
+        this.desiredPos.y += 0.12;
+        this.desiredTarget
+          .copy(this.barPos)
+          .lerp(this.kitePos, 0.22)
+          .addScaledVector(this.boardFwd, 5.5);
+        this.desiredUp.copy(this.worldUp);
+      }
 
-      desiredFov = 74;
-      posLambda = 18.0;
-      targetLambda = 12.0;
+      desiredFov = 88 + Math.min(6, Math.max(0, board.heightAboveWater) * 0.45 + (kite.isLooping ? 3 : 0));
+      posLambda = 34.0;
+      targetLambda = 18.0;
     } else {
       // 'kite' mode: wide wind-window view framing full 22m lines + rider + Core XR canopy
       const upwindDist = 23.0 + Math.max(0, board.heightAboveWater) * 0.8;
@@ -164,8 +188,12 @@ export class CameraRig {
       targetLambda = 5.8;
     }
 
-    // Enforce wave-surface clearance on desired position
-    const minY = waveHeightAtCam + MIN_WAVE_CLEARANCE_M;
+    if (this.mode !== 'pov') {
+      this.desiredUp.copy(this.worldUp);
+    }
+
+    // Enforce wave-surface clearance on desired position (tighter in POV so low carves/wipeouts stay attached)
+    const minY = waveHeightAtCam + (this.mode === 'pov' ? 0.28 : MIN_WAVE_CLEARANCE_M);
     if (this.desiredPos.y < minY) {
       this.desiredPos.y = minY;
     }
@@ -173,6 +201,7 @@ export class CameraRig {
     if (!this.initialized) {
       this.currentPos.copy(this.desiredPos);
       this.currentTarget.copy(this.desiredTarget);
+      this.currentUp.copy(this.desiredUp);
       this.currentFov = desiredFov;
       this.initialized = true;
     } else {
@@ -181,6 +210,7 @@ export class CameraRig {
         this.desiredTarget,
         dampFactor(targetLambda, safeDt),
       );
+      this.currentUp.lerp(this.desiredUp, dampFactor(this.mode === 'pov' ? 14.0 : 8.0, safeDt)).normalize();
       this.currentFov +=
         (desiredFov - this.currentFov) * dampFactor(5.0, safeDt);
     }
@@ -190,6 +220,7 @@ export class CameraRig {
       this.currentPos.y = minY;
     }
 
+    camera.up.copy(this.currentUp);
     camera.position.copy(this.currentPos);
     camera.lookAt(this.currentTarget);
 
