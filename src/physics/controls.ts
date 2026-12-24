@@ -1,5 +1,6 @@
 import type { ControlInput, ControlMode, GrabType } from '../types';
 import { clamp, lerp } from './vec3';
+import { resolveKeyboardRotation } from '../input/bindings';
 
 const DEFAULT_SHEET = 0.55;
 const MIN_SHEET = 0.1;
@@ -111,7 +112,7 @@ export class KeyboardController {
    * Advances input smoothing by dt seconds and returns the frame's ControlInput.
    * One-shot triggers (jumpTriggered, relaunchTriggered) are consumed on read.
    */
-  public update(dt: number, _airborne = false): ControlInput {
+  public update(dt: number, airborne = false): ControlInput {
     const safeDt = clamp(dt, 0, 0.1);
 
     // Steering: A/ArrowLeft (-1) vs D/ArrowRight (+1)
@@ -123,13 +124,17 @@ export class KeyboardController {
       this.steer = 0;
     }
 
-    // Sheeting: W/ArrowUp sheets in (+), S/ArrowDown sheets out (-)
-    // When Shift is held, W/S instead drive inverted frontflip/backflip saltos cleanly!
-    const rollModifier = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
+    // Sheeting: W/ArrowUp sheets in (+), S/ArrowDown sheets out (-).
+    // While airborne (or with Shift held) W/S drive flips and A/D drive spin instead.
+    const shiftHeld = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
     const sheetIn = this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp');
     const sheetOut = this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown');
-    const pitchFlip = rollModifier ? (sheetIn ? 1 : 0) - (sheetOut ? 1 : 0) : 0;
-    const sheetDelta = rollModifier ? 0 : (sheetIn ? 1 : 0) - (sheetOut ? 1 : 0);
+    const { rollModifier, pitchFlip, sheetDelta } = resolveKeyboardRotation(
+      airborne,
+      shiftHeld,
+      sheetIn,
+      sheetOut,
+    );
     const totalSheet = clamp(sheetDelta + this.externalSheetRate, -1, 1);
     if (totalSheet !== 0) {
       this.targetSheet = clamp(this.targetSheet + totalSheet * 0.78 * safeDt, MIN_SHEET, MAX_SHEET);
