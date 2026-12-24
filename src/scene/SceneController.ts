@@ -87,6 +87,9 @@ export class SceneController {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
     window.addEventListener('resize', this.handleResize);
+    if (import.meta.env.DEV) {
+      (window as unknown as { __upwindScene?: SceneController }).__upwindScene = this;
+    }
   }
 
   /**
