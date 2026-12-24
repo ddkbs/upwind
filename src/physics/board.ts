@@ -1,4 +1,5 @@
 import type {
+  BoardOffState,
   BoardState,
   ControlInput,
   KiteState,
@@ -28,6 +29,18 @@ export interface StepBoardResult {
   crashedNow: boolean;
   crashReason: string;
   landedJumpHeightM: number;
+  completedJibe: boolean;
+}
+
+function createAttachedBoardOffState(throwsCompleted = 0): BoardOffState {
+  return {
+    active: false,
+    phase: 'attached',
+    progress: 0,
+    offset: { x: 0, y: 0, z: 0 },
+    spinRad: { x: 0, y: 0, z: 0 },
+    throwsCompleted,
+  };
 }
 
 /**
@@ -56,6 +69,8 @@ export function createInitialBoardState(spot: SpotConfig): BoardState {
     edgeGrip: 0.4,
     sprayIntensity: 0.25,
     carvingDir: 0,
+    jibeTimer: 0,
+    jibeTargetHeadingRad: headingRad,
   };
 }
 
@@ -89,6 +104,7 @@ export function createInitialRiderState(board: BoardState): RiderState {
     airPitchRad: 0,
     airYawRad: 0,
     airRollRad: 0,
+    boardOff: createAttachedBoardOffState(),
     crashTimer: 0,
     crashReason: '',
     popCharge: 0,
@@ -195,12 +211,14 @@ export function stepBoard(
       crashedNow: false,
       crashReason: '',
       landedJumpHeightM: 0,
+      completedJibe: false,
     };
   }
 
   let crashedNow = false;
   let crashReason = '';
   let landedJumpHeightM = 0;
+  let completedJibe = false;
 
   // Wind and upwind unit directions in XZ plane
   const windDir: Vec3 = { x: Math.cos(windDirRad), y: 0, z: Math.sin(windDirRad) };
@@ -234,6 +252,8 @@ export function stepBoard(
       edgeGrip: 0.35,
       sprayIntensity: 0.15,
       carvingDir: 0,
+      jibeTimer: 0,
+      jibeTargetHeadingRad: recoveryHeading,
     };
     const recoveredRider: RiderState = updateRiderKinematics(
       recoveredBoard,
@@ -244,6 +264,7 @@ export function stepBoard(
         airPitchRad: 0,
         airYawRad: 0,
         airRollRad: 0,
+        boardOff: createAttachedBoardOffState(),
         crashTimer: 0,
         crashReason: '',
         popCharge: 0,
@@ -258,6 +279,7 @@ export function stepBoard(
       crashedNow: false,
       crashReason: '',
       landedJumpHeightM: 0,
+      completedJibe: false,
     };
   }
 
@@ -295,6 +317,8 @@ export function stepBoard(
       edgeGrip: 0.1,
       sprayIntensity: nextTimer > CRASH_DURATION_S - 0.35 ? 0.85 : clamp(speedMs * 0.05, 0, 0.3),
       carvingDir: 0,
+      jibeTimer: 0,
+      jibeTargetHeadingRad: nextHeading,
     };
 
     const nextRider = updateRiderKinematics(
@@ -306,6 +330,7 @@ export function stepBoard(
         airPitchRad: lerp(rider.airPitchRad, 0, clamp(safeDt * 6, 0, 1)),
         airYawRad: lerp(rider.airYawRad, 0, clamp(safeDt * 6, 0, 1)),
         airRollRad: lerp(rider.airRollRad, 0, clamp(safeDt * 6, 0, 1)),
+        boardOff: createAttachedBoardOffState(),
         crashTimer: nextTimer,
         crashReason: recovered ? '' : rider.crashReason,
         popCharge: 0,
@@ -321,6 +346,7 @@ export function stepBoard(
       crashedNow: false,
       crashReason: '',
       landedJumpHeightM: 0,
+      completedJibe: false,
     };
   }
 
@@ -339,12 +365,16 @@ export function stepBoard(
   let edgeGrip = board.edgeGrip;
   let sprayIntensity = board.sprayIntensity;
   let carvingDir = board.carvingDir;
+  let jibeTimer = board.jibeTimer;
+  let jibeTargetHeadingRad = board.jibeTargetHeadingRad;
 
   let posture: RiderPosture = rider.posture;
+  let stance = rider.stance;
   let grab = rider.grab;
   let airPitchRad = rider.airPitchRad;
   let airYawRad = rider.airYawRad;
   let airRollRad = rider.airRollRad;
+  let boardOff: BoardOffState = rider.boardOff;
   let popCharge = rider.popCharge;
   let crashTimer = rider.crashTimer;
   let activeCrashReason = rider.crashReason;
@@ -357,11 +387,13 @@ export function stepBoard(
     const pitchErr = Math.abs(wrapAngle(airPitchRad));
     const steepNoseDown = pitchRad < -0.65 && vy < -3.5;
 
-    if (rollErr > 0.85 || pitchErr > 0.85 || steepNoseDown) {
+    if (boardOff.active || rollErr > 0.92 || pitchErr > 0.92 || steepNoseDown) {
       crashedNow = true;
-      if (rollErr > 0.85) {
+      if (boardOff.active) {
+        crashReason = 'Landed without board';
+      } else if (rollErr > 0.92) {
         crashReason = 'Landed inverted mid-roll';
-      } else if (pitchErr > 0.85) {
+      } else if (pitchErr > 0.92) {
         crashReason = 'Over-rotated jump landing';
       } else {
         crashReason = 'Nose-dived on landing';
@@ -375,6 +407,8 @@ export function stepBoard(
       vz *= 0.35;
       vy = 0;
       grab = 'none';
+      boardOff = createAttachedBoardOffState();
+      jibeTimer = 0;
       popCharge = 0;
       sprayIntensity = 0.95;
 
@@ -394,16 +428,20 @@ export function stepBoard(
         edgeGrip: 0.1,
         sprayIntensity,
         carvingDir: 0,
+        jibeTimer: 0,
+        jibeTargetHeadingRad: headingRad,
       };
       const crashedRider = updateRiderKinematics(
         crashedBoard,
         {
           ...rider,
           posture,
+          stance,
           grab,
           airPitchRad,
           airYawRad,
           airRollRad,
+          boardOff,
           crashTimer,
           crashReason: activeCrashReason,
           popCharge,
@@ -418,6 +456,7 @@ export function stepBoard(
         crashedNow,
         crashReason,
         landedJumpHeightM: 0,
+        completedJibe: false,
       };
     }
 
@@ -430,6 +469,9 @@ export function stepBoard(
     airYawRad = 0;
     airRollRad = 0;
     grab = 'none';
+    boardOff = createAttachedBoardOffState();
+    jibeTimer = 0;
+    jibeTargetHeadingRad = headingRad;
     posture = 'riding';
   }
 
@@ -443,33 +485,78 @@ export function stepBoard(
 
   if (!isAirborne && heightAboveWater <= WATER_CONTACT_MARGIN_M) {
     // -----------------------------------------------------------------------
-    // ON-WATER HYDRODYNAMICS & WAVE SURFING
+    // ON-WATER HYDRODYNAMICS, 360-DEG CARVING, 180-DEG JIBES & WAVE SURFING
     // -----------------------------------------------------------------------
     const upwindOnRight = dot(upwindDir, right);
     const upwindSign = upwindOnRight >= 0 ? 1 : -1;
+    // Dynamic stance mirrors rider weight-shift cleanly after a 180-deg Wende
+    stance = upwindOnRight >= 0 ? 'regular' : 'goofy';
 
-    // Auto-carve assist in 'simple' mode gently holds an upwind edge so beginners track upwind
+    // Direct intuitive carving: Q (-1) carves CCW/left, E (+1) carves CW/right — unrestricted 360 deg!
     const manualEdge = clamp(input.edge, -1, 1);
-    const autoEdgeAssist = input.mode === 'simple' && Math.abs(manualEdge) < 0.08 ? 0.32 : 0;
-    const effectiveEdge = clamp(manualEdge + autoEdgeAssist, -1, 1);
-    carvingDir = lerp(carvingDir, effectiveEdge, clamp(safeDt * 8, 0, 1));
 
-    // Yaw control: carving upwind turns heading toward upwindDir (clamped to realistic tack angle)
-    const upwindAlign = dot(fwd, upwindDir); // 1 = dead upwind, 0 = crosswind, -1 = dead downwind
-    let targetYawRate = 0;
-    if (Math.abs(manualEdge) > 0.05) {
-      // Prevent turning past realistic twin-tip close-hauled limit (~28 deg upwind of beam reach)
-      const upwindTurnScale = manualEdge > 0 ? smoothstep(0.48, 0.22, upwindAlign) : 1.0;
-      targetYawRate = manualEdge * upwindSign * 1.45 * upwindTurnScale;
-    } else if (input.mode === 'simple') {
-      // Gentle heading stabilization toward slight upwind tack (~14 deg upwind of crosswind)
-      const desiredAlign = 0.24;
-      const alignErr = desiredAlign - upwindAlign;
-      targetYawRate = clamp(alignErr * 1.1, -0.65, 0.65) * upwindSign;
+    // 180-degree carving jibe trigger (X key)
+    if (input.jibeTriggered) {
+      jibeTimer = 1.35;
+      jibeTargetHeadingRad = wrapAngle(headingRad + Math.PI);
     }
 
-    yawRate = lerp(yawRate, targetYawRate, clamp(safeDt * 7, 0, 1));
+    // Manual Q/E cancels any active auto-jibe cleanly
+    if (Math.abs(manualEdge) > 0.05 && jibeTimer > 0) {
+      jibeTimer = 0;
+    }
+
+    const isJibing = jibeTimer > 0;
+    const edgingIntoWind = manualEdge * upwindSign;
+    const autoEdgeAssist =
+      input.mode === 'simple' && Math.abs(manualEdge) < 0.08 && !isJibing ? 0.32 : 0;
+    const effectiveUpwindEdge = clamp(edgingIntoWind + autoEdgeAssist, -1, 1);
+
+    let targetYawRate = 0;
+    if (Math.abs(manualEdge) > 0.05) {
+      // Full 360-degree unrestricted carving (no wall trapping on one tack)
+      targetYawRate = manualEdge * 1.65;
+    } else if (isJibing) {
+      // Smooth 180-degree carving jibe arc preferring downwind sweep
+      let jibeDiff = wrapAngle(jibeTargetHeadingRad - headingRad);
+      if (Math.abs(jibeDiff) > Math.PI - 0.35) {
+        jibeDiff = -upwindSign * Math.abs(jibeDiff);
+      }
+      targetYawRate = clamp(jibeDiff * 3.4, -2.7, 2.7);
+      jibeTimer = Math.max(0, jibeTimer - safeDt);
+    } else if (input.mode === 'simple') {
+      // Dual-tack upwind stabilization: smoothly holds slight-upwind course on BOTH tacks
+      const cwDir: Vec3 = { x: -windDir.z, y: 0, z: windDir.x };
+      const tackSign = dot(fwd, cwDir) >= 0 ? 1 : -1;
+      const idealDir = normalize({
+        x: tackSign * cwDir.x + 0.26 * upwindDir.x,
+        y: 0,
+        z: tackSign * cwDir.z + 0.26 * upwindDir.z,
+      });
+      const idealHeadingRad = Math.atan2(idealDir.z, idealDir.x);
+      const headingErr = wrapAngle(idealHeadingRad - headingRad);
+      targetYawRate = clamp(headingErr * 1.4, -0.85, 0.85);
+    }
+
+    const yawResponse = isJibing ? 10 : 7.5;
+    yawRate = lerp(yawRate, targetYawRate, clamp(safeDt * yawResponse, 0, 1));
     headingRad = wrapAngle(headingRad + yawRate * safeDt);
+
+    // Check 180-degree carving jibe completion
+    if (isJibing) {
+      const remainingDiff = Math.abs(wrapAngle(jibeTargetHeadingRad - headingRad));
+      if (remainingDiff < 0.14 || (jibeTimer <= 0 && remainingDiff < 0.45)) {
+        jibeTimer = 0;
+        completedJibe = true;
+      }
+    }
+
+    const targetCarvingDir = isJibing
+      ? clamp(targetYawRate / 2.7, -1, 1)
+      : Math.abs(manualEdge) > 0.05
+        ? manualEdge
+        : autoEdgeAssist * upwindSign;
+    carvingDir = lerp(carvingDir, targetCarvingDir, clamp(safeDt * 8, 0, 1));
 
     // Recompute basis after yaw update
     const nextFwd: Vec3 = { x: Math.cos(headingRad), y: 0, z: Math.sin(headingRad) };
@@ -486,12 +573,13 @@ export function stepBoard(
       popCharge = clamp(popCharge + safeDt / POP_CHARGE_TIME_S, 0, 1);
     }
 
-    // Rail edge & 4-fin engagement
+    // Rail edge & 4-fin engagement (boosted during power jibe and pop loading)
     const rawEdgeGrip =
       0.32 +
-      0.48 * Math.max(0, effectiveEdge) -
-      0.16 * Math.max(0, -effectiveEdge) +
-      (input.jumpHeld ? 0.32 * (0.4 + 0.6 * popCharge) : 0);
+      0.48 * Math.max(0, effectiveUpwindEdge) -
+      0.16 * Math.max(0, -effectiveUpwindEdge) +
+      (input.jumpHeld ? 0.32 * (0.4 + 0.6 * popCharge) : 0) +
+      (isJibing ? 0.32 : 0);
     edgeGrip = clamp(rawEdgeGrip, 0.15, 1.0);
 
     // Decompose horizontal kite pull into board forward and lateral components
@@ -568,7 +656,7 @@ export function stepBoard(
       !crashedNow &&
       speedMs > 9.0 &&
       waveSlopeRad > 0.34 &&
-      (pitchRad < -0.18 || manualEdge < -0.75)
+      (pitchRad < -0.18 || edgingIntoWind < -0.75)
     ) {
       crashedNow = true;
       crashReason = 'Pearled nose into steep wave';
@@ -578,23 +666,25 @@ export function stepBoard(
       vx *= 0.3;
       vz *= 0.3;
       vy = 0;
+      jibeTimer = 0;
       popCharge = 0;
     }
 
-    // Pop & Jump launch check
+    // Pop & Jump launch check (King-of-the-Air Big Air boost)
     if (!crashedNow) {
       const activePop = input.jumpTriggered || (!input.jumpHeld && popCharge > 0.15);
-      const passiveKiteLift = kite.pullForce.y > RIDER_MASS_KG * GRAVITY * 1.12;
-      const steepKickerLaunch = waveSlopeRad > 0.24 && newVFwd > 8.0;
+      const passiveKiteLift = !isJibing && kite.pullForce.y > RIDER_MASS_KG * GRAVITY * 1.12;
+      const steepKickerLaunch = !isJibing && waveSlopeRad > 0.24 && newVFwd > 8.0;
 
       if (activePop) {
-        const popImpulse = 2.5 + popCharge * 3.8;
-        const kiteLiftBoost = Math.max(0, kite.pullForce.y / RIDER_MASS_KG) * 0.45;
+        const popImpulse = 3.6 + popCharge * 5.2;
+        const kiteLiftBoost = Math.max(0, kite.pullForce.y / RIDER_MASS_KG) * 0.72;
         const waveRampBoost =
-          waveSlopeRad > 0.08 ? Math.max(0, newVFwd) * Math.sin(waveSlopeRad) * 1.15 : 0;
+          waveSlopeRad > 0.06 ? Math.max(0, newVFwd) * Math.sin(waveSlopeRad) * 1.35 : 0;
         vy = Math.max(vy, popImpulse + kiteLiftBoost + waveRampBoost);
         posY = wave.height + 0.3;
         isAirborne = true;
+        jibeTimer = 0;
         popCharge = 0;
         posture = 'airborne';
       } else if (passiveKiteLift) {
@@ -602,12 +692,14 @@ export function stepBoard(
         vy = Math.max(vy, 2.4 + Math.max(0, excessG) * 0.55);
         posY = wave.height + 0.3;
         isAirborne = true;
+        jibeTimer = 0;
         popCharge = 0;
         posture = 'airborne';
       } else if (steepKickerLaunch) {
         vy = Math.max(vy, newVFwd * Math.sin(waveSlopeRad) * 1.15);
         posY = wave.height + 0.3;
         isAirborne = true;
+        jibeTimer = 0;
         popCharge = 0;
         posture = 'airborne';
       } else {
@@ -641,14 +733,15 @@ export function stepBoard(
       ? 0
       : crashedNow
         ? 0.95
-        : clamp((speedMs / 13) * (0.28 + 0.72 * edgeGrip), 0, 1);
+        : clamp((speedMs / 13) * (0.28 + 0.72 * edgeGrip) + (isJibing ? 0.28 : 0), 0, 1);
   } else {
     // -----------------------------------------------------------------------
-    // AIRBORNE PHYSICS (BIG AIR, HANGTIME, MEGALOOPS, ROLLS & GRABS)
+    // AIRBORNE PHYSICS (BIG AIR, MULTI-SPINS, SALTOS, BOARD-OFF & GRABS)
     // -----------------------------------------------------------------------
     isAirborne = true;
     edgeGrip = 0;
     sprayIntensity = 0;
+    jibeTimer = 0;
     carvingDir = lerp(carvingDir, 0, clamp(safeDt * 4, 0, 1));
     yawRate = lerp(yawRate, 0, clamp(safeDt * 4, 0, 1));
 
@@ -668,20 +761,86 @@ export function stepBoard(
     posY += vy * safeDt;
     posZ = Math.max(spot.shoreZ + SHORE_BUFFER_M, posZ + vz * safeDt);
 
-    // Airborne rotations (Front/Back Roll when Shift + Steer held)
-    if (input.rollModifier && Math.abs(input.steer) > 0.08) {
-      airRollRad += input.steer * 4.8 * safeDt;
-      airYawRad += input.steer * 3.6 * safeDt;
+    // Airborne rotations: fast 360/720/1080 spins (Shift+A/D) & true inverted saltos (Shift+W/S)
+    if (input.rollModifier) {
+      if (Math.abs(input.steer) > 0.08) {
+        airRollRad += input.steer * 6.2 * safeDt;
+        airYawRad += input.steer * 7.6 * safeDt;
+      }
+      if (Math.abs(input.pitchFlip) > 0.08) {
+        airPitchRad += input.pitchFlip * 7.4 * safeDt;
+      }
     } else {
-      // Gently untwist toward nearest full 2*PI revolution so completed rolls land cleanly
+      // Release Shift to spot & gently settle toward nearest full 2*PI landing orientation
       const nearestRoll = Math.round(airRollRad / TWO_PI) * TWO_PI;
       const nearestPitch = Math.round(airPitchRad / TWO_PI) * TWO_PI;
       airRollRad = lerp(airRollRad, nearestRoll, clamp(safeDt * 2.8, 0, 1));
       airPitchRad = lerp(airPitchRad, nearestPitch, clamp(safeDt * 2.8, 0, 1));
     }
 
-    // Mid-air grabs
-    grab = input.grab;
+    // Detached Board-Off / Board-Throw & Catch (T / B key while airborne)
+    const currentAirHeight = posY - wave.height;
+    if (!boardOff.active && currentAirHeight > 1.0 && input.boardThrowTriggered) {
+      boardOff = {
+        active: true,
+        phase: 'throwing',
+        progress: 0,
+        offset: { x: 0, y: 0, z: 0 },
+        spinRad: { x: 0, y: 0, z: 0 },
+        throwsCompleted: boardOff.throwsCompleted,
+      };
+    }
+
+    if (boardOff.active) {
+      const nextProgress = boardOff.progress + safeDt / 1.15;
+      if (nextProgress >= 1.0) {
+        boardOff = createAttachedBoardOffState(boardOff.throwsCompleted + 1);
+      } else if (nextProgress < 0.22) {
+        const u = clamp(nextProgress / 0.22, 0, 1);
+        const ease = 1 - (1 - u) * (1 - u);
+        boardOff = {
+          active: true,
+          phase: 'throwing',
+          progress: nextProgress,
+          offset: { x: 0.25 * ease, y: 0.55 * ease, z: -0.55 * ease },
+          spinRad: { x: u * 0.6, y: u * 0.3, z: u * 0.3 },
+          throwsCompleted: boardOff.throwsCompleted,
+        };
+      } else if (nextProgress < 0.78) {
+        const t = clamp((nextProgress - 0.22) / 0.56, 0, 1);
+        const arc = Math.sin(t * Math.PI);
+        boardOff = {
+          active: true,
+          phase: 'airborne',
+          progress: nextProgress,
+          offset: {
+            x: 0.35 * arc,
+            y: 0.95 * arc + 0.35,
+            z: -0.85 * arc - 0.35,
+          },
+          spinRad: {
+            x: t * Math.PI * 4,
+            y: t * Math.PI * 2,
+            z: t * Math.PI * 2,
+          },
+          throwsCompleted: boardOff.throwsCompleted,
+        };
+      } else {
+        const u = clamp((nextProgress - 0.78) / 0.22, 0, 1);
+        const rem = 1 - u * u;
+        boardOff = {
+          active: true,
+          phase: 'catching',
+          progress: nextProgress,
+          offset: { x: 0, y: 0.35 * rem, z: -0.35 * rem },
+          spinRad: { x: 0, y: 0, z: 0 },
+          throwsCompleted: boardOff.throwsCompleted,
+        };
+      }
+    }
+
+    // Mid-air grabs (only when board is attached)
+    grab = boardOff.active ? 'none' : input.grab;
     posture = grab !== 'none' ? 'grabbing' : 'airborne';
 
     // Pitch follows flight path gently
@@ -709,6 +868,8 @@ export function stepBoard(
     edgeGrip,
     sprayIntensity,
     carvingDir,
+    jibeTimer,
+    jibeTargetHeadingRad,
   };
 
   const nextRider = updateRiderKinematics(
@@ -716,10 +877,12 @@ export function stepBoard(
     {
       ...rider,
       posture,
+      stance,
       grab,
       airPitchRad,
       airYawRad,
       airRollRad,
+      boardOff,
       crashTimer,
       crashReason: activeCrashReason,
       popCharge,
@@ -735,5 +898,6 @@ export function stepBoard(
     crashedNow,
     crashReason,
     landedJumpHeightM,
+    completedJibe,
   };
 }
