@@ -105,4 +105,33 @@ describe('KitesurfSimulation integration', () => {
     expect(end.kite.isCrashed).toBe(false);
     expect(end.rider.posture).not.toBe('crashing');
   });
+
+  it('completes a 180-degree carving jibe in Simple mode, switches stance, and scores CARVING JIBE', () => {
+    const landedLabels: string[] = [];
+    const sim = new KitesurfSimulation('lagoon-reef', undefined, {
+      onTrickLanded: (trick) => landedLabels.push(trick.label),
+    });
+    sim.setWindKnots(16);
+    const baseInput = createDefaultControlInput('simple');
+
+    // Settle onto steady water planing first
+    const cruiseInput = { ...baseInput, sheet: 0.45 };
+    for (let i = 0; i < 180; i++) {
+      sim.stepFixed(FIXED_DT, cruiseInput);
+    }
+    const beforeJibe = sim.getState();
+    expect(beforeJibe.board.isAirborne).toBe(false);
+    expect(beforeJibe.rider.stance).toBe('regular');
+
+    // Trigger 180-degree jibe and ride through completion
+    sim.stepFixed(FIXED_DT, { ...cruiseInput, jibeTriggered: true });
+    for (let i = 0; i < 240; i++) {
+      sim.stepFixed(FIXED_DT, cruiseInput);
+    }
+
+    const afterJibe = sim.getState();
+    expect(afterJibe.rider.stance).toBe('goofy');
+    expect(landedLabels).toContain('CARVING JIBE');
+    expect(afterJibe.kite.isCrashed).toBe(false);
+  });
 });

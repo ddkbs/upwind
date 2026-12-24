@@ -34,8 +34,12 @@ function makeTracking(overrides: Partial<TrickTrackingState> = {}): TrickTrackin
     peakHeightM: 0,
     maxRollRad: 0,
     maxYawRad: 0,
+    maxPitchRad: 0,
+    pitchSign: 0,
     didKiteLoop: false,
     grabsUsed: new Set<GrabType>(),
+    boardThrows: 0,
+    jibeCooldown: 0,
     ...overrides,
   };
 }
@@ -111,8 +115,97 @@ describe('trick detection and scoring', () => {
 
     const res = evaluateTricks(tracking, board, rider, kite, true, 1 / 60);
     expect(res.completedTrick).not.toBeNull();
-    expect(res.completedTrick?.label).toBe('BIG AIR + BACK ROLL + INDY GRAB');
+    expect(res.completedTrick?.label).toBe('BIG AIR + 360 BACK ROLL + INDY GRAB');
     expect(res.completedTrick?.combo).toBe(3);
+  });
+
+  it('detects 720 double rolls, 1080 triple spins, front/backflips, board throws, and carving jibes', () => {
+    const board: BoardState = { ...createInitialBoardState(spot), isAirborne: false };
+    const rider: RiderState = createInitialRiderState(board);
+    const kite = makeKite();
+
+    // 720 Double Back Roll + Board Throw
+    const doubleRollThrow = evaluateTricks(
+      makeTracking({
+        peakHeightM: 4.2,
+        maxRollRad: Math.PI * 4,
+        rollSign: -1,
+        boardThrows: 1,
+      }),
+      board,
+      rider,
+      kite,
+      true,
+      1 / 60,
+    );
+    expect(doubleRollThrow.completedTrick?.type).toBe('double-back-roll');
+    expect(doubleRollThrow.completedTrick?.label).toBe('720 DOUBLE BACK ROLL + BOARD THROW + JUMP');
+
+    // Megaloop + Backflip + Board Throw
+    const epicCombo = evaluateTricks(
+      makeTracking({
+        peakHeightM: 4.5,
+        didKiteLoop: true,
+        maxPitchRad: Math.PI * 2,
+        pitchSign: -1,
+        boardThrows: 1,
+      }),
+      board,
+      rider,
+      kite,
+      true,
+      1 / 60,
+    );
+    expect(epicCombo.completedTrick?.type).toBe('megaloop');
+    expect(epicCombo.completedTrick?.label).toBe('MEGALOOP + BACKFLIP + BOARD THROW');
+    expect(epicCombo.completedTrick?.combo).toBe(3);
+
+    // 1080 Triple Spin + Frontflip
+    const tripleSpin = evaluateTricks(
+      makeTracking({
+        peakHeightM: 4.0,
+        maxYawRad: Math.PI * 6,
+        maxPitchRad: Math.PI * 2,
+        pitchSign: 1,
+      }),
+      board,
+      rider,
+      kite,
+      true,
+      1 / 60,
+    );
+    expect(tripleSpin.completedTrick?.type).toBe('triple-spin');
+    expect(tripleSpin.completedTrick?.label).toBe('1080 TRIPLE SPIN + FRONTFLIP + JUMP');
+
+    // Double Salto + Double Board Throw
+    const doubleSalto = evaluateTricks(
+      makeTracking({
+        peakHeightM: 4.5,
+        maxPitchRad: Math.PI * 4,
+        pitchSign: -1,
+        boardThrows: 2,
+      }),
+      board,
+      rider,
+      kite,
+      true,
+      1 / 60,
+    );
+    expect(doubleSalto.completedTrick?.type).toBe('double-flip');
+    expect(doubleSalto.completedTrick?.label).toBe('DOUBLE SALTO + DOUBLE BOARD THROW + JUMP');
+
+    // Carving Jibe on water
+    const jibeRes = evaluateTricks(
+      makeTracking({ wasAirborne: false }),
+      board,
+      rider,
+      kite,
+      false,
+      1 / 60,
+      true,
+    );
+    expect(jibeRes.completedTrick?.type).toBe('carving-jibe');
+    expect(jibeRes.completedTrick?.label).toBe('CARVING JIBE');
   });
 
   it('detects Wave Slash on steep wave face with hard carve and heavy spray', () => {

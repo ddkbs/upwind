@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { KiteState, SpotConfig, Vec3, WaveSample } from '../../types';
+import type { KiteState, RiderState, SpotConfig, Vec3, WaveSample } from '../../types';
 import { SPOT_PRESETS } from '../../spots/presets';
 import {
   RIDER_MASS_KG,
@@ -74,9 +74,12 @@ describe('board hydrodynamics, wave riding, jumping, and crashes', () => {
     let rider = createInitialRiderState(board);
     // Realistic kite pull at edge of wind window (mostly crosswind +Z, some downwind +X, some lift +Y)
     const kite = makeKite({ x: 240, y: 340, z: 540 }, { x: 10, y: 15, z: board.position.z + 18 });
-    const input = { ...createDefaultControlInput('pro'), edge: 1.0 };
+    // Carve upwind onto close-hauled tack for 0.4s, then hold course
+    const carveInput = { ...createDefaultControlInput('pro'), edge: 1.0 };
+    const holdInput = createDefaultControlInput('pro');
 
     for (let i = 0; i < 120; i++) {
+      const input = i < 24 ? carveInput : holdInput;
       const res = stepBoard(board, rider, kite, FLAT_WAVE, input, windDirRad, testSpot, 1 / 60);
       board = res.board;
       rider = res.rider;
@@ -255,9 +258,12 @@ describe('board hydrodynamics, wave riding, jumping, and crashes', () => {
       },
       { x: 10, y: 15, z: board.position.z + 18 },
     );
-    const input = { ...createDefaultControlInput('pro'), edge: 0.75 };
+    // Carve upwind onto close-hauled tack for ~0.35s, then hold the tack cleanly for the rest of the 6s run
+    const carveInput = { ...createDefaultControlInput('pro'), edge: 0.85 };
+    const holdInput = createDefaultControlInput('pro');
 
     for (let i = 0; i < 360; i++) {
+      const input = i < 22 ? carveInput : holdInput;
       const res = stepBoard(board, rider, kite, FLAT_WAVE, input, windDirRad, testSpot, 1 / 60);
       board = res.board;
       rider = res.rider;
@@ -294,5 +300,216 @@ describe('board hydrodynamics, wave riding, jumping, and crashes', () => {
     const reachOut = length(sub(sheetOutRider.barPos, sheetOutRider.harnessPos));
     const reachIn = length(sub(sheetInRider.barPos, sheetInRider.harnessPos));
     expect(reachIn).toBeLessThan(reachOut - 0.12);
+  });
+
+  it('executes a smooth 180-degree carving jibe (X key) that reverses heading and flips stance', () => {
+    const windDirRad = 0;
+    const testSpot: SpotConfig = { ...spot, windDirectionRad: windDirRad };
+    let board = createInitialBoardState(testSpot);
+    let rider = createInitialRiderState(board);
+    const kite = makeKite({ x: 180, y: 260, z: 320 });
+
+    const startHeading = board.headingRad;
+    const startStance = rider.stance;
+    expect(startStance).toBe('regular');
+
+    // Trigger 180-deg jibe on step 0
+    let jibeCompleted = false;
+    for (let i = 0; i < 100; i++) {
+      const input = {
+        ...createDefaultControlInput('simple'),
+        jibeTriggered: i === 0,
+      };
+      const res = stepBoard(board, rider, kite, FLAT_WAVE, input, windDirRad, testSpot, 1 / 60);
+      board = res.board;
+      rider = res.rider;
+      if (res.completedJibe) {
+        jibeCompleted = true;
+      }
+    }
+
+    expect(jibeCompleted).toBe(true);
+    // Heading reversed by ~PI radians
+    const headingDelta = Math.abs(Math.atan2(
+      Math.sin(board.headingRad - startHeading),
+      Math.cos(board.headingRad - startHeading),
+    ));
+    expect(headingDelta).toBeGreaterThan(Math.PI - 0.45);
+    expect(rider.stance).toBe('goofy');
+    assertNoNaNs(board);
+    assertNoNaNs(rider);
+  });
+
+  it('allows full 360-degree unrestricted Q/E manual carving across both tacks', () => {
+    const windDirRad = 0;
+    const testSpot: SpotConfig = { ...spot, windDirectionRad: windDirRad };
+    let board = createInitialBoardState(testSpot);
+    let rider = createInitialRiderState(board);
+    const kite = makeKite({ x: 150, y: 240, z: 220 });
+
+    // Hold E (+1, clockwise) for 2.2s — should cross into opposite tack freely (no wall!)
+    const carveRight = { ...createDefaultControlInput('pro'), edge: 1.0 };
+    let sawGoofy = false;
+    let totalTurn = 0;
+    for (let i = 0; i < 132; i++) {
+      const prevHeading = board.headingRad;
+      const res = stepBoard(board, rider, kite, FLAT_WAVE, carveRight, windDirRad, testSpot, 1 / 60);
+      board = res.board;
+      rider = res.rider;
+      const stepDelta = Math.atan2(
+        Math.sin(board.headingRad - prevHeading),
+        Math.cos(board.headingRad - prevHeading),
+      );
+      totalTurn += stepDelta;
+      if (rider.stance === 'goofy') sawGoofy = true;
+    }
+
+    expect(totalTurn).toBeGreaterThan(Math.PI * 0.95);
+    expect(sawGoofy).toBe(true);
+
+    // Now hold Q (-1, counter-clockwise) and verify it turns smoothly in the opposite direction
+    const carveLeft = { ...createDefaultControlInput('pro'), edge: -1.0 };
+    let leftTurn = 0;
+    for (let i = 0; i < 132; i++) {
+      const prevHeading = board.headingRad;
+      const res = stepBoard(board, rider, kite, FLAT_WAVE, carveLeft, windDirRad, testSpot, 1 / 60);
+      board = res.board;
+      rider = res.rider;
+      const stepDelta = Math.atan2(
+        Math.sin(board.headingRad - prevHeading),
+        Math.cos(board.headingRad - prevHeading),
+      );
+      leftTurn += stepDelta;
+    }
+
+    expect(leftTurn).toBeLessThan(-Math.PI * 0.95);
+  });
+
+  it('achieves >= 720-degree double spin (Shift + A/D) and >= 360-degree salto (Shift + W/S) airborne', () => {
+    const kite = makeKite({ x: 120, y: 520, z: 200 });
+
+    // Test 720+ spin
+    let board = {
+      ...createInitialBoardState(spot),
+      position: { x: 0, y: 12, z: spot.shoreZ + 85 },
+      velocity: { x: 4, y: 4, z: 6 },
+      isAirborne: true,
+      heightAboveWater: 12,
+    };
+    let rider: RiderState = { ...createInitialRiderState(board), posture: 'airborne' };
+    const spinInput = {
+      ...createDefaultControlInput('pro'),
+      rollModifier: true,
+      steer: -1.0,
+    };
+
+    let maxYaw = 0;
+    let maxRoll = 0;
+    for (let i = 0; i < 110; i++) {
+      const res = stepBoard(board, rider, kite, FLAT_WAVE, spinInput, spot.windDirectionRad, spot, 1 / 60);
+      board = res.board;
+      rider = res.rider;
+      maxYaw = Math.max(maxYaw, Math.abs(rider.airYawRad));
+      maxRoll = Math.max(maxRoll, Math.abs(rider.airRollRad));
+    }
+    expect(Math.max(maxYaw, maxRoll)).toBeGreaterThanOrEqual(Math.PI * 4);
+
+    // Test 360+ inverted backflip salto
+    board = {
+      ...createInitialBoardState(spot),
+      position: { x: 0, y: 12, z: spot.shoreZ + 85 },
+      velocity: { x: 4, y: 4, z: 6 },
+      isAirborne: true,
+      heightAboveWater: 12,
+    };
+    rider = { ...createInitialRiderState(board), posture: 'airborne' as const };
+    const flipInput = {
+      ...createDefaultControlInput('pro'),
+      rollModifier: true,
+      pitchFlip: -1.0,
+    };
+
+    let maxPitch = 0;
+    for (let i = 0; i < 65; i++) {
+      const res = stepBoard(board, rider, kite, FLAT_WAVE, flipInput, spot.windDirectionRad, spot, 1 / 60);
+      board = res.board;
+      rider = res.rider;
+      maxPitch = Math.max(maxPitch, Math.abs(rider.airPitchRad));
+    }
+    expect(maxPitch).toBeGreaterThanOrEqual(Math.PI * 2);
+  });
+
+  it('detaches, spins, and catches the board mid-air (T key) and wipes out if landing mid-throw', () => {
+    const kite = makeKite({ x: 100, y: 650, z: 180 });
+    let board = {
+      ...createInitialBoardState(spot),
+      position: { x: 0, y: 10, z: spot.shoreZ + 85 },
+      velocity: { x: 3, y: 4, z: 5 },
+      isAirborne: true,
+      heightAboveWater: 10,
+    };
+    let rider: RiderState = { ...createInitialRiderState(board), posture: 'airborne' };
+
+    // Trigger board throw
+    let sawThrowing = false;
+    let sawAirbornePhase = false;
+    let sawCatching = false;
+    let maxBoardSpinX = 0;
+
+    for (let i = 0; i < 90; i++) {
+      const input = {
+        ...createDefaultControlInput('simple'),
+        boardThrowTriggered: i === 0,
+      };
+      const res = stepBoard(board, rider, kite, FLAT_WAVE, input, spot.windDirectionRad, spot, 1 / 60);
+      board = res.board;
+      rider = res.rider;
+      if (rider.boardOff.phase === 'throwing') sawThrowing = true;
+      if (rider.boardOff.phase === 'airborne') sawAirbornePhase = true;
+      if (rider.boardOff.phase === 'catching') sawCatching = true;
+      maxBoardSpinX = Math.max(maxBoardSpinX, Math.abs(rider.boardOff.spinRad.x));
+    }
+
+    expect(sawThrowing).toBe(true);
+    expect(sawAirbornePhase).toBe(true);
+    expect(sawCatching).toBe(true);
+    expect(maxBoardSpinX).toBeGreaterThan(Math.PI * 3);
+    expect(rider.boardOff.active).toBe(false);
+    expect(rider.boardOff.phase).toBe('attached');
+    expect(rider.boardOff.throwsCompleted).toBe(1);
+
+    // Landing while boardOff.active === true triggers "Landed without board" wipeout
+    const lowBoard = {
+      ...createInitialBoardState(spot),
+      position: { x: 0, y: 0.1, z: spot.shoreZ + 85 },
+      velocity: { x: 3, y: -3.5, z: 4 },
+      isAirborne: true,
+      heightAboveWater: 0.1,
+    };
+    const detachedRider = {
+      ...createInitialRiderState(lowBoard),
+      posture: 'airborne' as const,
+      boardOff: {
+        active: true,
+        phase: 'airborne' as const,
+        progress: 0.5,
+        offset: { x: 0.35, y: 1.3, z: -1.2 },
+        spinRad: { x: Math.PI * 2, y: Math.PI, z: Math.PI },
+        throwsCompleted: 0,
+      },
+    };
+    const crashRes = stepBoard(
+      lowBoard,
+      detachedRider,
+      kite,
+      FLAT_WAVE,
+      createDefaultControlInput('simple'),
+      spot.windDirectionRad,
+      spot,
+      1 / 60,
+    );
+    expect(crashRes.crashedNow).toBe(true);
+    expect(crashRes.crashReason).toBe('Landed without board');
+    expect(crashRes.rider.boardOff.active).toBe(false);
   });
 });
