@@ -12,6 +12,7 @@ const LE_SEAM_S_POSITIONS = [
 ] as const;
 const MAX_ARCH_THETA = Math.PI * 0.44;
 const LINE_VERTS = 10;
+const Y_SPLIT_HEIGHT_M = 1.8;
 const BAR_WIDTH_M = 0.52;
 
 interface CanopyPoint {
@@ -1372,6 +1373,28 @@ export class KiteMesh {
     mesh.scale.set(1, len, 1);
   }
 
+  /** Catenary from the (re-derived) Y-split to the front bridle attach point, the last physics point. */
+  private writeFrontLine(
+    target: { positions: Float32Array; geometry: THREE.BufferGeometry },
+    pts: Vec3[],
+    slack: number,
+  ): void {
+    const end = pts[pts.length - 1]!;
+    const sx = this.tmpYSplit.x;
+    const sy = this.tmpYSplit.y;
+    const sz = this.tmpYSplit.z;
+    const len = Math.hypot(end.x - sx, end.y - sy, end.z - sz);
+    const maxSag = len * (0.008 + 0.095 * slack * slack);
+    const n = Math.min(LINE_VERTS, target.positions.length / 3);
+    for (let i = 0; i < n; i++) {
+      const t = i / (n - 1);
+      target.positions[i * 3] = sx + (end.x - sx) * t;
+      target.positions[i * 3 + 1] = sy + (end.y - sy) * t - maxSag * 4 * t * (1 - t);
+      target.positions[i * 3 + 2] = sz + (end.z - sz) * t;
+    }
+    (target.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
   private updateLineBuffer(
     target: { positions: Float32Array; geometry: THREE.BufferGeometry },
     pts: Vec3[],
@@ -1452,9 +1475,20 @@ export class KiteMesh {
         this.currentTheme.canopyBacklightPower * kite.powerFactor) *
       sunBacklightScale;
 
-    // 3. Update 4 flying lines
-    this.updateLineBuffer(this.frontLeftLine, lines.frontLeft);
-    this.updateLineBuffer(this.frontRightLine, lines.frontRight);
+    // 3. Update 4 flying lines. On a real kite the two front lines run the full length and
+    //    only join the short centre/depower line ~1.8 m above the bar (pigtail Y), so the
+    //    Y-split is re-derived here instead of using the physics high-Y at 45 % of the lines.
+    this.tmpBarCenter.set(lines.barCenter.x, lines.barCenter.y, lines.barCenter.z);
+    this.tmpYSplit
+      .set(kite.position.x, kite.position.y, kite.position.z)
+      .sub(this.tmpBarCenter);
+    const tetherLen = this.tmpYSplit.length();
+    this.tmpYSplit
+      .multiplyScalar(tetherLen > 1e-4 ? Y_SPLIT_HEIGHT_M / tetherLen : 0)
+      .add(this.tmpBarCenter);
+    this.tmpYSplit.y -= 0.03 + 0.1 * lines.slackFactor;
+    this.writeFrontLine(this.frontLeftLine, lines.frontLeft, lines.slackFactor);
+    this.writeFrontLine(this.frontRightLine, lines.frontRight, lines.slackFactor);
     this.updateLineBuffer(this.rearLeftLine, lines.rearLeft);
     this.updateLineBuffer(this.rearRightLine, lines.rearRight);
 
@@ -1464,7 +1498,6 @@ export class KiteMesh {
       lines.barCenter.y,
       lines.barCenter.z,
     );
-    this.tmpYSplit.set(lines.ySplit.x, lines.ySplit.y, lines.ySplit.z);
     this.barGroup.position.copy(this.tmpBarCenter);
     this.tmpBarX.set(
       lines.barRight.x - lines.barLeft.x,
