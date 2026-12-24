@@ -536,6 +536,10 @@ export class KiteMesh {
   public readonly group: THREE.Group;
   private readonly kiteGroup: THREE.Group;
   private readonly barGroup: THREE.Group;
+  private readonly chickenLoopGroup: THREE.Group;
+  private readonly trimCleatGroup: THREE.Group;
+  private readonly lowerDepowerRope: THREE.Mesh;
+  private readonly upperDepowerRope: THREE.Mesh;
 
   private readonly canopyGeo: THREE.BufferGeometry;
   private readonly canopyBasePos: Float32Array;
@@ -596,6 +600,15 @@ export class KiteMesh {
   private readonly tmpBarX = new THREE.Vector3();
   private readonly tmpBarY = new THREE.Vector3();
   private readonly tmpBarZ = new THREE.Vector3();
+  private readonly tmpHarnessPos = new THREE.Vector3();
+  private readonly tmpBarCenter = new THREE.Vector3();
+  private readonly tmpYSplit = new THREE.Vector3();
+  private readonly tmpQrTop = new THREE.Vector3();
+  private readonly tmpTrimCleatPos = new THREE.Vector3();
+  private readonly tmpRopeDir = new THREE.Vector3();
+  private readonly tmpRopeMid = new THREE.Vector3();
+  private readonly tmpUnitY = new THREE.Vector3(0, 1, 0);
+  private readonly tmpQuat = new THREE.Quaternion();
 
   constructor(
     spec: KiteModelSpec = CORE_XR_10M,
@@ -739,6 +752,19 @@ export class KiteMesh {
 
     this.barGroup = this.buildControlBar();
     this.group.add(this.barGroup);
+
+    // 6. World-space Harness-to-Bar Depower Rig (Chicken Loop, QR Cuff, 3D PU Rope, Trim Cleat)
+    const depowerRig = this.buildDepowerRig();
+    this.chickenLoopGroup = depowerRig.chickenLoopGroup;
+    this.trimCleatGroup = depowerRig.trimCleatGroup;
+    this.lowerDepowerRope = depowerRig.lowerDepowerRope;
+    this.upperDepowerRope = depowerRig.upperDepowerRope;
+    this.group.add(
+      this.chickenLoopGroup,
+      this.trimCleatGroup,
+      this.lowerDepowerRope,
+      this.upperDepowerRope,
+    );
 
     // Apply initial theme texture & material sync
     this.applyTheme(initialTheme);
@@ -1229,20 +1255,121 @@ export class KiteMesh {
     const eyelet = new THREE.Mesh(eyeletGeo, metalMat);
     bar.add(eyelet);
 
-    // Quick-release safety cuff & chicken loop extending toward rider (-Y)
-    const qrGeo = new THREE.CylinderGeometry(0.02, 0.018, 0.075, 10);
+    return bar;
+  }
+
+  /**
+   * Builds the world-space harness-to-bar depower assembly:
+   * - Molded PU chicken loop + quick-release cuff + stainless swivel at the rider's harness
+   * - 3D PU-coated depower rope running through the bar's center eyelet
+   * - Anodized trim cleat + pull toggle above the bar before the high-Y front line split
+   */
+  private buildDepowerRig(): {
+    chickenLoopGroup: THREE.Group;
+    trimCleatGroup: THREE.Group;
+    lowerDepowerRope: THREE.Mesh;
+    upperDepowerRope: THREE.Mesh;
+  } {
+    const puMat = new THREE.MeshStandardMaterial({
+      color: 0x1a1e26,
+      roughness: 0.36,
+      metalness: 0.14,
+    });
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0xc2cad6,
+      roughness: 0.24,
+      metalness: 0.88,
+    });
+    const cleatMat = new THREE.MeshStandardMaterial({
+      color: 0x262b35,
+      roughness: 0.32,
+      metalness: 0.72,
+    });
+    this.disposableMaterials.push(puMat, steelMat, cleatMat);
+
+    // 1. Chicken loop + quick-release cuff anchored at harnessPos (+Y points toward bar)
+    const chickenLoopGroup = new THREE.Group();
+    chickenLoopGroup.name = 'HarnessChickenLoop';
+
+    const loopGeo = new THREE.TorusGeometry(0.044, 0.0085, 8, 18);
+    this.disposableGeometries.push(loopGeo);
+    const chickenLoop = new THREE.Mesh(loopGeo, puMat);
+    chickenLoop.position.set(0, 0.032, 0);
+    chickenLoopGroup.add(chickenLoop);
+
+    // Safety donkey-dick finger keeping loop locked in spreader hook
+    const fingerGeo = new THREE.CylinderGeometry(0.0045, 0.0055, 0.075, 6);
+    this.disposableGeometries.push(fingerGeo);
+    const finger = new THREE.Mesh(fingerGeo, puMat);
+    finger.position.set(0.036, 0.055, 0.016);
+    finger.rotation.z = 0.55;
+    finger.rotation.x = 0.25;
+    chickenLoopGroup.add(finger);
+
+    // Quick-release safety cuff
+    const qrGeo = new THREE.CylinderGeometry(0.022, 0.019, 0.082, 12);
     this.disposableGeometries.push(qrGeo);
     const qrCuff = new THREE.Mesh(qrGeo, this.barQrCuffMat);
-    qrCuff.position.set(0, -0.06, 0);
-    bar.add(qrCuff);
+    qrCuff.position.set(0, 0.114, 0);
+    chickenLoopGroup.add(qrCuff);
 
-    const chickenLoopGeo = new THREE.TorusGeometry(0.045, 0.008, 8, 18);
-    this.disposableGeometries.push(chickenLoopGeo);
-    const chickenLoop = new THREE.Mesh(chickenLoopGeo, carbonMat);
-    chickenLoop.position.set(0, -0.14, 0);
-    bar.add(chickenLoop);
+    // Stainless swivel collar at top of QR cuff
+    const swivelGeo = new THREE.CylinderGeometry(0.014, 0.016, 0.028, 10);
+    this.disposableGeometries.push(swivelGeo);
+    const swivel = new THREE.Mesh(swivelGeo, steelMat);
+    swivel.position.set(0, 0.168, 0);
+    chickenLoopGroup.add(swivel);
 
-    return bar;
+    // 2. Two 3D PU-coated depower rope segments (harness -> barCenter -> trim cleat)
+    const ropeGeo = new THREE.CylinderGeometry(0.0068, 0.0068, 1.0, 8);
+    this.disposableGeometries.push(ropeGeo);
+    const lowerDepowerRope = new THREE.Mesh(ropeGeo, puMat);
+    lowerDepowerRope.frustumCulled = false;
+    const upperDepowerRope = new THREE.Mesh(ropeGeo, puMat);
+    upperDepowerRope.frustumCulled = false;
+
+    // 3. Depower trim cleat & pull handle above the bar
+    const trimCleatGroup = new THREE.Group();
+    trimCleatGroup.name = 'DepowerTrimCleat';
+
+    const cleatBodyGeo = new THREE.BoxGeometry(0.022, 0.068, 0.018);
+    this.disposableGeometries.push(cleatBodyGeo);
+    const cleatBody = new THREE.Mesh(cleatBodyGeo, cleatMat);
+    trimCleatGroup.add(cleatBody);
+
+    const toggleGeo = new THREE.CylinderGeometry(0.0085, 0.0095, 0.052, 8);
+    this.disposableGeometries.push(toggleGeo);
+    const trimToggle = new THREE.Mesh(toggleGeo, this.barQrCuffMat);
+    trimToggle.position.set(0.022, -0.048, 0);
+    trimToggle.rotation.z = 0.28;
+    trimCleatGroup.add(trimToggle);
+
+    return {
+      chickenLoopGroup,
+      trimCleatGroup,
+      lowerDepowerRope,
+      upperDepowerRope,
+    };
+  }
+
+  private orientCylinderBetween(
+    mesh: THREE.Mesh,
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+  ): void {
+    this.tmpRopeDir.subVectors(end, start);
+    const len = this.tmpRopeDir.length();
+    if (len < 1e-4) {
+      mesh.visible = false;
+      return;
+    }
+    mesh.visible = true;
+    this.tmpRopeMid.addVectors(start, end).multiplyScalar(0.5);
+    mesh.position.copy(this.tmpRopeMid);
+    this.tmpRopeDir.divideScalar(len);
+    this.tmpQuat.setFromUnitVectors(this.tmpUnitY, this.tmpRopeDir);
+    mesh.quaternion.copy(this.tmpQuat);
+    mesh.scale.set(1, len, 1);
   }
 
   private updateLineBuffer(
@@ -1260,7 +1387,13 @@ export class KiteMesh {
     attr.needsUpdate = true;
   }
 
-  public update(kite: KiteState, lines: LineSetState, time: number): void {
+  public update(
+    kite: KiteState,
+    lines: LineSetState,
+    time: number,
+    harnessPos?: Vec3,
+    sunDir?: Vec3,
+  ): void {
     // 1. Transform kite body to world-space orthonormal basis (right, up, forward)
     this.kiteGroup.position.set(
       kite.position.x,
@@ -1304,34 +1437,35 @@ export class KiteMesh {
     }
     posAttr.needsUpdate = true;
 
-    // Subtle sunlit backlit translucency glow when powered
+    // Subtle sunlit backlit translucency glow when powered & angled against the sun
+    let sunBacklightScale = 1.0;
+    if (sunDir) {
+      const sunDot = Math.abs(
+        this.tmpUp.x * sunDir.x +
+          this.tmpUp.y * sunDir.y +
+          this.tmpUp.z * sunDir.z,
+      );
+      sunBacklightScale = 0.55 + 0.68 * sunDot;
+    }
     this.canopyMaterial.emissiveIntensity =
-      this.currentTheme.canopyBacklightBase +
-      this.currentTheme.canopyBacklightPower * kite.powerFactor;
+      (this.currentTheme.canopyBacklightBase +
+        this.currentTheme.canopyBacklightPower * kite.powerFactor) *
+      sunBacklightScale;
 
-    // 3. Update 4 flying lines & high-Y center depower line
+    // 3. Update 4 flying lines
     this.updateLineBuffer(this.frontLeftLine, lines.frontLeft);
     this.updateLineBuffer(this.frontRightLine, lines.frontRight);
     this.updateLineBuffer(this.rearLeftLine, lines.rearLeft);
     this.updateLineBuffer(this.rearRightLine, lines.rearRight);
 
-    const dp = this.depowerLine.positions;
-    dp[0] = lines.barCenter.x;
-    dp[1] = lines.barCenter.y;
-    dp[2] = lines.barCenter.z;
-    dp[3] = lines.ySplit.x;
-    dp[4] = lines.ySplit.y;
-    dp[5] = lines.ySplit.z;
-    (
-      this.depowerLine.geometry.getAttribute('position') as THREE.BufferAttribute
-    ).needsUpdate = true;
-
     // 4. Position & orient Control Bar
-    this.barGroup.position.set(
+    this.tmpBarCenter.set(
       lines.barCenter.x,
       lines.barCenter.y,
       lines.barCenter.z,
     );
+    this.tmpYSplit.set(lines.ySplit.x, lines.ySplit.y, lines.ySplit.z);
+    this.barGroup.position.copy(this.tmpBarCenter);
     this.tmpBarX.set(
       lines.barRight.x - lines.barLeft.x,
       lines.barRight.y - lines.barLeft.y,
@@ -1343,11 +1477,7 @@ export class KiteMesh {
       this.tmpBarX.set(1, 0, 0);
     }
 
-    this.tmpBarY.set(
-      lines.ySplit.x - lines.barCenter.x,
-      lines.ySplit.y - lines.barCenter.y,
-      lines.ySplit.z - lines.barCenter.z,
-    );
+    this.tmpBarY.subVectors(this.tmpYSplit, this.tmpBarCenter);
     if (this.tmpBarY.lengthSq() > 1e-6) {
       this.tmpBarY.normalize();
     } else {
@@ -1361,6 +1491,67 @@ export class KiteMesh {
       this.tmpMat4.makeBasis(this.tmpBarX, this.tmpBarY, this.tmpBarZ);
       this.barGroup.quaternion.setFromRotationMatrix(this.tmpMat4);
     }
+
+    // 5. Connect Harness Chicken Loop -> QR Cuff -> 3D Depower Rope -> Bar Eyelet -> Trim Cleat -> High-Y Split
+    if (harnessPos) {
+      this.tmpHarnessPos.set(harnessPos.x, harnessPos.y, harnessPos.z);
+    } else {
+      this.tmpHarnessPos
+        .copy(this.tmpBarCenter)
+        .addScaledVector(this.tmpBarY, -0.36);
+    }
+
+    this.tmpRopeDir.subVectors(this.tmpBarCenter, this.tmpHarnessPos);
+    const harnessToBarDist = this.tmpRopeDir.length();
+    if (harnessToBarDist > 1e-4) {
+      this.tmpRopeDir.divideScalar(harnessToBarDist);
+    } else {
+      this.tmpRopeDir.copy(this.tmpBarY);
+    }
+
+    // Anchor chicken loop & QR cuff right on the rider's harness hook, pointing toward bar
+    this.chickenLoopGroup.position.copy(this.tmpHarnessPos);
+    this.tmpQuat.setFromUnitVectors(this.tmpUnitY, this.tmpRopeDir);
+    this.chickenLoopGroup.quaternion.copy(this.tmpQuat);
+
+    // Lower 3D PU depower rope from QR swivel top to bar center eyelet
+    const qrOffset = Math.min(0.175, Math.max(0.02, harnessToBarDist - 0.02));
+    this.tmpQrTop
+      .copy(this.tmpHarnessPos)
+      .addScaledVector(this.tmpRopeDir, qrOffset);
+    this.orientCylinderBetween(
+      this.lowerDepowerRope,
+      this.tmpQrTop,
+      this.tmpBarCenter,
+    );
+
+    // Upper 3D PU depower rope from bar center eyelet to trim cleat (0.46m above bar)
+    const upperDist = this.tmpBarCenter.distanceTo(this.tmpYSplit);
+    const trimLen = Math.min(0.46, upperDist * 0.5);
+    this.tmpTrimCleatPos
+      .copy(this.tmpBarCenter)
+      .addScaledVector(this.tmpBarY, trimLen);
+    this.orientCylinderBetween(
+      this.upperDepowerRope,
+      this.tmpBarCenter,
+      this.tmpTrimCleatPos,
+    );
+
+    this.trimCleatGroup.position.copy(this.tmpTrimCleatPos);
+    this.tmpQuat.setFromUnitVectors(this.tmpUnitY, this.tmpBarY);
+    this.trimCleatGroup.quaternion.copy(this.tmpQuat);
+
+    // Center high-Y depower line continuing from trim cleat to Y-split
+    const dp = this.depowerLine.positions;
+    dp[0] = this.tmpTrimCleatPos.x;
+    dp[1] = this.tmpTrimCleatPos.y;
+    dp[2] = this.tmpTrimCleatPos.z;
+    dp[3] = this.tmpYSplit.x;
+    dp[4] = this.tmpYSplit.y;
+    dp[5] = this.tmpYSplit.z;
+    (
+      this.depowerLine.geometry.getAttribute('position') as THREE.BufferAttribute
+    ).needsUpdate = true;
   }
 
   public dispose(): void {

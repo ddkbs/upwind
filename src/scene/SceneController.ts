@@ -122,17 +122,24 @@ export class SceneController {
     this.spray.update(state.board, state.rider, state.windDirectionRad, state.windKnots, dt);
 
     const skyColors = this.sky.getSkyColors();
+    const sunDir = this.sky.getSunDirection();
     this.ocean.update(
       state.time,
       this.riderVec,
       state.windDirectionRad,
-      this.sky.getSunDirection(),
+      sunDir,
       skyColors.horizon,
       skyColors.zenith,
       this.spray.getWakePoints(),
     );
 
-    this.kiteMesh.update(state.kite, state.lines, state.time);
+    this.kiteMesh.update(
+      state.kite,
+      state.lines,
+      state.time,
+      state.rider.harnessPos,
+      sunDir,
+    );
     this.riderMesh.update(state.board, state.rider, state.lines, state.time);
 
     const isPov = this.cameraRig.getMode() === 'pov';
