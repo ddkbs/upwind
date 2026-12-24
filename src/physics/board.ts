@@ -20,6 +20,7 @@ const MS_TO_KNOTS = 1.94384449;
 const TWO_PI = Math.PI * 2;
 const WATER_CONTACT_MARGIN_M = 0.25;
 const SHORE_BUFFER_M = 3.5;
+const MAX_COAST_X = 720;
 const POP_CHARGE_TIME_S = 0.45;
 const CRASH_DURATION_S = 2.2;
 
@@ -203,8 +204,7 @@ export function stepBoard(
   spot: SpotConfig,
   dt: number,
 ): StepBoardResult {
-  const safeDt = clamp(dt, 0, 0.05);
-  if (safeDt <= 1e-6) {
+  if (!Number.isFinite(dt) || dt <= 1e-6) {
     return {
       board,
       rider,
@@ -214,6 +214,7 @@ export function stepBoard(
       completedJibe: false,
     };
   }
+  const safeDt = clamp(dt, 0, 0.05);
 
   let crashedNow = false;
   let crashReason = '';
@@ -289,7 +290,7 @@ export function stepBoard(
     const damp = Math.exp(-3.5 * safeDt);
     const vx = board.velocity.x * damp;
     const vz = board.velocity.z * damp;
-    const nextX = board.position.x + vx * safeDt;
+    const nextX = clamp(board.position.x + vx * safeDt, -MAX_COAST_X, MAX_COAST_X);
     const nextZ = Math.max(spot.shoreZ + SHORE_BUFFER_M, board.position.z + vz * safeDt);
     const nextY = lerp(board.position.y, wave.height, clamp(safeDt * 8, 0, 1));
     const speedMs = Math.hypot(vx, vz);
@@ -649,6 +650,19 @@ export function stepBoard(
       }
     }
 
+    // Soft alongshore bay boundary (keeps rider within coastal terrain & float precision zone)
+    if (posX > MAX_COAST_X) {
+      posX = MAX_COAST_X;
+      vx = Math.min(vx, -2.0);
+      const inwardDiff = wrapAngle(Math.PI - headingRad);
+      headingRad = wrapAngle(headingRad + clamp(inwardDiff, -2.2 * safeDt, 2.2 * safeDt));
+    } else if (posX < -MAX_COAST_X) {
+      posX = -MAX_COAST_X;
+      vx = Math.max(vx, 2.0);
+      const inwardDiff = wrapAngle(0 - headingRad);
+      headingRad = wrapAngle(headingRad + clamp(inwardDiff, -2.2 * safeDt, 2.2 * safeDt));
+    }
+
     const speedMs = Math.hypot(vx, vz);
 
     // Nose-dive / pearl crash into steep oncoming wave face at high speed
@@ -757,7 +771,7 @@ export function stepBoard(
     vy += ay * safeDt;
     vz += az * safeDt;
 
-    posX += vx * safeDt;
+    posX = clamp(posX + vx * safeDt, -MAX_COAST_X, MAX_COAST_X);
     posY += vy * safeDt;
     posZ = Math.max(spot.shoreZ + SHORE_BUFFER_M, posZ + vz * safeDt);
 

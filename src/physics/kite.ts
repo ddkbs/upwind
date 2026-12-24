@@ -208,10 +208,10 @@ export function stepKite(
   dt: number,
   spec: KiteModelSpec = CORE_XR_10M,
 ): KiteState {
-  const safeDt = clamp(dt, 0, 0.05);
-  if (safeDt <= 1e-6) {
+  if (!Number.isFinite(dt) || dt <= 1e-6) {
     return { ...state };
   }
+  const safeDt = clamp(dt, 0, 0.05);
 
   const steer = clamp(steerInput, -1, 1);
   const sheet = clamp(sheetInput, 0, 1);

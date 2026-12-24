@@ -207,6 +207,9 @@ export class KitesurfSimulation {
    * Advance the simulation by variable frameDeltaS using fixed 120 Hz substeps.
    */
   public step(frameDeltaS: number, input: ControlInput): SimulationState {
+    if (!Number.isFinite(frameDeltaS) || frameDeltaS <= 0) {
+      return this.state;
+    }
     const clampedDelta = clamp(frameDeltaS, 0, MAX_FRAME_DT);
     this.accumulator += clampedDelta;
 
@@ -241,6 +244,9 @@ export class KitesurfSimulation {
    * Execute a single deterministic fixed-timestep physics step.
    */
   public stepFixed(dt: number, input: ControlInput): SimulationState {
+    if (!Number.isFinite(dt) || dt <= 0) {
+      return this.state;
+    }
     const nextTime = this.state.time + dt;
     const prevState = this.state;
 

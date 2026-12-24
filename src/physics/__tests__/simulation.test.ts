@@ -134,4 +134,70 @@ describe('KitesurfSimulation integration', () => {
     expect(landedLabels).toContain('CARVING JIBE');
     expect(afterJibe.kite.isCrashed).toBe(false);
   });
+
+  it('ignores dt = 0, negative dt, and NaN without poisoning simulation state', () => {
+    const sim = new KitesurfSimulation('sandy-beach');
+    const input = createDefaultControlInput('simple');
+    const before = sim.getState();
+
+    sim.step(0, input);
+    sim.step(-0.1, input);
+    sim.step(Number.NaN, input);
+    sim.stepFixed(0, input);
+    sim.stepFixed(-0.02, input);
+    sim.stepFixed(Number.NaN, input);
+
+    expect(sim.getState().time).toBe(before.time);
+    expect(Number.isFinite(sim.getState().board.position.x)).toBe(true);
+
+    // Subsequent normal step advances cleanly (accumulator was not poisoned by NaN)
+    sim.step(0.02, input);
+    expect(sim.getState().time).toBeGreaterThan(0);
+    expect(Number.isFinite(sim.getState().board.position.x)).toBe(true);
+  });
+
+  it('recovers cleanly when pressing R mid-board-throw without NaNs or stuck detached board', () => {
+    const sim = new KitesurfSimulation('lagoon-reef');
+    const input = { ...createDefaultControlInput('simple'), sheet: 0.9 };
+
+    for (let i = 0; i < 180; i++) {
+      sim.stepFixed(FIXED_DT, input);
+    }
+    for (let i = 0; i < 60; i++) {
+      sim.stepFixed(FIXED_DT, { ...input, jumpHeld: true, sheet: 0.95 });
+    }
+    sim.stepFixed(FIXED_DT, { ...input, jumpHeld: false, jumpTriggered: true, sheet: 0.95 });
+
+    // Fly up above 1.2m and trigger board throw
+    for (let i = 0; i < 40; i++) {
+      sim.stepFixed(FIXED_DT, input);
+    }
+    sim.stepFixed(FIXED_DT, { ...input, boardThrowTriggered: true });
+    expect(sim.getState().rider.boardOff.active).toBe(true);
+
+    // Press R (relaunch) mid-throw
+    const recovered = sim.stepFixed(FIXED_DT, { ...input, relaunchTriggered: true });
+    expect(recovered.board.isAirborne).toBe(false);
+    expect(recovered.rider.boardOff.active).toBe(false);
+    expect(recovered.rider.posture).toBe('waterstart');
+    expect(Number.isFinite(recovered.board.position.x)).toBe(true);
+    expect(Number.isFinite(recovered.kite.position.y)).toBe(true);
+  });
+
+  it('keeps the rider within the soft alongshore bay boundary when riding far along X', () => {
+    const sim = new KitesurfSimulation('sandy-beach');
+    const input = createDefaultControlInput('simple');
+    // Force rider near the eastern bay edge and ride further east
+    const s = sim.getState();
+    s.board.position.x = 718;
+    s.board.velocity.x = 12;
+    s.board.headingRad = 0;
+
+    for (let i = 0; i < 120; i++) {
+      sim.stepFixed(FIXED_DT, input);
+    }
+
+    expect(Math.abs(sim.getState().board.position.x)).toBeLessThanOrEqual(720);
+    expect(Number.isFinite(sim.getState().board.position.x)).toBe(true);
+  });
 });

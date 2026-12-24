@@ -34,6 +34,23 @@ export class SoundEngine {
 
   private enabled = false;
   private disposed = false;
+  private readonly handleVisibilityChange: () => void;
+
+  constructor() {
+    this.handleVisibilityChange = () => {
+      if (!this.ctx || !this.enabled || this.disposed) return;
+      if (document.hidden) {
+        if (this.ctx.state === 'running') {
+          void this.ctx.suspend().catch(() => undefined);
+        }
+      } else if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => undefined);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+  }
 
   public isEnabled(): boolean {
     return this.enabled;
@@ -50,14 +67,16 @@ export class SoundEngine {
         return;
       }
       if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        void this.ctx.resume().catch(() => undefined);
       }
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
       this.masterGain.gain.setTargetAtTime(1.0, now, 0.08);
     } else if (this.ctx && this.masterGain) {
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
       this.masterGain.gain.setTargetAtTime(0.0, now, 0.06);
     }
   }
@@ -158,6 +177,11 @@ export class SoundEngine {
     filter.connect(noiseGain);
     noiseGain.connect(this.masterGain);
 
+    noise.onended = () => {
+      noise.disconnect();
+      filter.disconnect();
+      noiseGain.disconnect();
+    };
     const offset = Math.random() * Math.max(0.1, this.whiteBuffer.duration - 0.5);
     noise.start(now, offset);
     noise.stop(now + duration + 0.02);
@@ -176,6 +200,10 @@ export class SoundEngine {
     thump.connect(thumpGain);
     thumpGain.connect(this.masterGain);
 
+    thump.onended = () => {
+      thump.disconnect();
+      thumpGain.disconnect();
+    };
     thump.start(now);
     thump.stop(now + 0.26);
   }
@@ -183,6 +211,9 @@ export class SoundEngine {
   public dispose(): void {
     this.disposed = true;
     this.enabled = false;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
 
     const sources = [
       this.surfSource,
@@ -221,7 +252,7 @@ export class SoundEngine {
       const ctxToClose = this.ctx;
       this.ctx = null;
       if (ctxToClose.state !== 'closed') {
-        void ctxToClose.close();
+        void ctxToClose.close().catch(() => undefined);
       }
     }
   }
@@ -235,7 +266,12 @@ export class SoundEngine {
         .webkitAudioContext;
     if (!AudioCtx) return;
 
-    const ctx = new AudioCtx();
+    let ctx: AudioContext;
+    try {
+      ctx = new AudioCtx();
+    } catch {
+      return;
+    }
     this.ctx = ctx;
 
     const masterGain = ctx.createGain();
