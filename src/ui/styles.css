@@ -492,6 +492,170 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* First-visit Clay Tutorial Dialog */
+.tut-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(10, 10, 12, 0.56);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 280ms var(--clay-ease);
+}
+
+.tut-backdrop.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.tut-dialog {
+  width: min(408px, calc(100vw - 32px));
+  background: var(--clay-surface);
+  border-radius: 34px;
+  padding: 26px 26px 22px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07),
+    0 28px 70px -16px rgba(0, 0, 0, 0.85);
+  transform: translateY(10px) scale(0.96);
+  transition: transform 280ms var(--clay-ease);
+}
+
+.tut-backdrop.is-open .tut-dialog {
+  transform: translateY(0) scale(1);
+}
+
+.tut-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.tut-brand {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--clay-accent);
+}
+
+.tut-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--clay-text);
+}
+
+.tut-body {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--clay-muted);
+}
+
+.tut-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.tut-key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 9999px;
+  background: var(--clay-field);
+}
+
+.tut-key-cap {
+  background: #2C2C32;
+  color: var(--clay-text);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tut-key-label {
+  font-size: 13px;
+  color: var(--clay-text);
+  text-align: right;
+}
+
+.tut-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tut-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 4px;
+}
+
+.tut-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: width 240ms var(--clay-ease), background 240ms var(--clay-ease);
+}
+
+.tut-dot.is-active {
+  width: 18px;
+  background: var(--clay-accent);
+}
+
+.tut-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tut-btn-ghost,
+.tut-btn-primary {
+  appearance: none;
+  border: 0;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 220ms var(--clay-ease), color 220ms var(--clay-ease), opacity 220ms var(--clay-ease);
+}
+
+.tut-btn-ghost {
+  background: transparent;
+  color: var(--clay-muted);
+}
+
+.tut-btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--clay-text);
+}
+
+.tut-btn-primary {
+  background: var(--clay-accent);
+  color: #FFFFFF;
+}
+
+.tut-btn-primary:hover {
+  opacity: 0.9;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hud-banner,
   .hud-popover,
@@ -500,7 +664,12 @@
   .hud-row-dot,
   .hud-segment-btn,
   .hud-sheet-fill,
-  .hud-slider-input::-webkit-slider-thumb {
+  .hud-slider-input::-webkit-slider-thumb,
+  .tut-backdrop,
+  .tut-dialog,
+  .tut-dot,
+  .tut-btn-ghost,
+  .tut-btn-primary {
     transition: none;
   }
 }

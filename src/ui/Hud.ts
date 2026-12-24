@@ -1,4 +1,5 @@
 import './styles.css';
+import { TutorialOverlay } from './TutorialOverlay';
 import type {
   CameraMode,
   ControlMode,
@@ -60,6 +61,7 @@ function formatTrickBanner(trick: TrickCallout): string {
 
 export class Hud {
   private readonly root: HTMLDivElement;
+  private readonly tutorial: TutorialOverlay;
   private readonly callbacks: HudCallbacks;
 
   private readonly speedValueEl: HTMLSpanElement;
@@ -420,7 +422,17 @@ export class Hud {
       row.innerHTML = `<span class="hud-key-cap">${item.keys}</span><span class="hud-key-action">${item.action}</span>`;
       keyList.appendChild(row);
     }
-    this.controlsPopoverEl.appendChild(keyList);
+    const tutorialRow = document.createElement('button');
+    tutorialRow.type = 'button';
+    tutorialRow.className = 'hud-row';
+    tutorialRow.style.marginTop = '4px';
+    tutorialRow.innerHTML = `<span>Replay tutorial</span>`;
+    tutorialRow.addEventListener('click', () => {
+      this.setOpenMenu('none');
+      this.tutorial.open();
+    });
+
+    this.controlsPopoverEl.append(keyList, this.createDivider(), tutorialRow);
 
     this.topRightEl.append(
       controlPill,
@@ -429,6 +441,7 @@ export class Hud {
     );
 
     this.root.append(telemetry, this.bannerEl, radar, this.topRightEl);
+    this.tutorial = new TutorialOverlay(this.root);
     container.appendChild(this.root);
 
     // Close popovers on outside click or Escape
@@ -559,6 +572,7 @@ export class Hud {
   public dispose(): void {
     document.removeEventListener('pointerdown', this.handleDocPointerDown);
     document.removeEventListener('keydown', this.handleDocKeyDown);
+    this.tutorial.dispose();
     this.root.remove();
   }
 
