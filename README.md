@@ -18,9 +18,12 @@ A realistic 3D kitesurfing simulator built with Three.js, TypeScript, custom GLS
 |---|---|
 | Steer Kite Left / Right | `A` / `D` or `←` / `→` |
 | Sheet Bar In (Power) / Out (Depower) | `W` / `S` or `↑` / `↓` |
-| Carve / Edge Board (Upwind / Downwind) | `Q` / `E` |
+| Carve Left / Right (Edge Board) | `Q` / `E` |
+| 180° Carving Jibe (Switch Stance) | `X` |
 | Load & Pop (Jump) | `Space` |
-| Front / Back Roll (Airborne) | `Shift` + `A` / `D` |
+| 360° / 720° Front & Back Rolls (Airborne) | `Shift` + `A` / `D` |
+| Frontflip / Backflip Saltos (Airborne) | `Shift` + `W` / `S` |
+| Board Throw & Catch (Airborne) | `T` |
 | Board Grabs (Airborne) | `F` (Indy), `G` (Tail), `H` (Nose) |
 | Kite Loop (Airborne) | Crank `A` or `D` fully |
 | Water-Start / Relaunch | `R` |

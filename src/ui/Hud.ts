@@ -29,12 +29,14 @@ const CAMERA_OPTIONS: ReadonlyArray<{ id: CameraMode; label: string }> = [
 const CONTROL_KEYS: ReadonlyArray<{ keys: string; action: string }> = [
   { keys: 'A / D', action: 'Steer kite' },
   { keys: 'W / S', action: 'Power / depower' },
-  { keys: 'Q / E', action: 'Carve edge' },
+  { keys: 'Q / E', action: 'Carve left / right' },
+  { keys: 'X', action: '180° carving jibe' },
   { keys: 'Space', action: 'Load & pop' },
-  { keys: 'Shift + A/D', action: 'Front / back roll' },
+  { keys: 'Shift + A/D', action: '360° / 720° rolls' },
+  { keys: 'Shift + W/S', action: 'Front / backflip' },
+  { keys: 'T', action: 'Board throw & catch' },
   { keys: 'F / G / H', action: 'Board grabs' },
-  { keys: 'R', action: 'Relaunch' },
-  { keys: 'C', action: 'Camera' },
+  { keys: 'R / C', action: 'Relaunch / camera' },
 ];
 
 const WIND_MIN = 10;
