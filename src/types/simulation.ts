@@ -6,6 +6,13 @@ export interface Vec3 {
 
 export type SpotId = 'sandy-beach' | 'rocky-coast' | 'lagoon-reef';
 
+export type KiteThemeId =
+  | 'stealth-black'
+  | 'core-yellow'
+  | 'aluula-gold'
+  | 'sunset-coral'
+  | 'glacier-ice';
+
 export type ControlMode = 'simple' | 'pro';
 
 export type CameraMode = 'chase' | 'cinematic' | 'pov' | 'kite';
