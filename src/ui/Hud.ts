@@ -2,7 +2,7 @@ import './styles.css';
 import { TutorialOverlay } from './TutorialOverlay';
 import { ScorePill } from './ScorePill';
 import { TrickFeed } from './TrickFeed';
-import { SummaryPanel, parseSummaryVariant, type SummaryData } from './SummaryPanel';
+import { SummaryPanel, type SummaryData } from './SummaryPanel';
 import { EMPTY_STATS, type LandingInfo, type SessionExtras, type SessionStats } from './sessionTypes';
 import { findNewBests, loadBests, recordSession, sessionValues } from './highscores';
 import type {
@@ -534,7 +534,7 @@ export class Hud {
     });
     container.appendChild(this.root);
 
-    this.summary = new SummaryPanel(this.root, parseSummaryVariant(window.location.search), {
+    this.summary = new SummaryPanel(this.root, {
       onClose: () => this.closeSummary(),
       onEndSession: () => this.endSession(),
     });

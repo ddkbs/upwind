@@ -1,8 +1,6 @@
 import type { BestKey, SpotBests } from './highscores';
 import type { SessionStats } from './sessionTypes';
 
-export type SummaryVariant = 'a' | 'b' | 'c';
-
 export interface SummaryData {
   spotName: string;
   stats: SessionStats;
@@ -32,14 +30,9 @@ const fmtM = (n: number): string => `${n.toFixed(1)} m`;
 const fmtS = (n: number): string => `${n.toFixed(1)} s`;
 const fmtDist = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(2)} km` : `${Math.round(n)} m`);
 
-export function parseSummaryVariant(search: string): SummaryVariant {
-  const v = new URLSearchParams(search).get('summary');
-  return v === 'b' || v === 'c' ? v : 'a';
-}
-
 const crashText = (n: number): string => `${n} ${n === 1 ? 'crash' : 'crashes'}`;
 
-/** Grid layouts fold crashes into the jumps tile so the tiles pair up. */
+/** The board folds crashes into the jumps tile so the tiles pair up. */
 function gridRows(rows: Row[]): Row[] {
   return rows.filter((r) => r.label !== 'Crashes');
 }
@@ -93,13 +86,9 @@ function newBestMark(): HTMLSpanElement {
   return mark;
 }
 
-/**
- * Session summary. Three interchangeable layouts share one data model:
- * a = compact card, b = full-screen stat board, c = side sheet.
- */
+/** Session summary: full-screen board with a big score and a grid of stat tiles over the dimmed sea. */
 export class SummaryPanel {
   private readonly root: HTMLDivElement;
-  private readonly variant: SummaryVariant;
   private readonly callbacks: SummaryCallbacks;
   private open = false;
   private returnFocus: HTMLElement | null = null;
@@ -107,28 +96,29 @@ export class SummaryPanel {
   private keepBtn: HTMLButtonElement | null = null;
   private readonly onKeyDown: (e: KeyboardEvent) => void;
 
-  constructor(container: HTMLElement, variant: SummaryVariant, callbacks: SummaryCallbacks) {
-    this.variant = variant;
+  constructor(container: HTMLElement, callbacks: SummaryCallbacks) {
     this.callbacks = callbacks;
-    this.root = el('div', `sum sum-${variant}`);
+    this.root = el('div', 'sum');
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-modal', 'true');
     this.root.setAttribute('aria-label', 'Session summary');
     this.root.setAttribute('aria-hidden', 'true');
+    this.root.addEventListener('click', (e) => {
+      if (e.target === this.root) this.callbacks.onClose();
+    });
     container.appendChild(this.root);
 
     this.onKeyDown = (e: KeyboardEvent) => {
       if (!this.open) return;
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' || e.key === 'Tab') {
+        // Tab opens the board, so it closes it again too
         e.preventDefault();
+        e.stopPropagation();
         this.callbacks.onClose();
-      } else if (e.key === 'Tab') {
-        // Keep focus on the two actions instead of leaking to the sea behind
+      } else if (e.key === 'Enter' && document.activeElement !== this.keepBtn) {
         e.preventDefault();
-        const order = [this.keepBtn, this.endBtn].filter((b): b is HTMLButtonElement => b !== null);
-        const idx = order.indexOf(document.activeElement as HTMLButtonElement);
-        const next = order[(idx + (e.shiftKey ? order.length - 1 : 1)) % order.length];
-        next?.focus();
+        e.stopPropagation();
+        this.callbacks.onEndSession();
       }
     };
     document.addEventListener('keydown', this.onKeyDown, true);
@@ -167,14 +157,11 @@ export class SummaryPanel {
     const rows = buildRows(d);
     this.root.replaceChildren();
 
-    const scrim = el('div', 'sum-scrim');
-    scrim.addEventListener('click', () => this.callbacks.onClose());
-
     const surface = el('div', 'sum-surface');
     const head = el('div', 'sum-head');
     head.append(el('div', 'sum-title', 'Session'), el('div', 'sum-spot', d.spotName));
 
-    const body = this.variant === 'a' ? this.bodyCard(rows) : this.variant === 'b' ? this.bodyBoard(rows) : this.bodySheet(rows);
+    const body = this.bodyBoard(rows);
 
     const foot = el('div', 'sum-foot');
     this.keepBtn = el('button', 'sum-btn sum-btn-ghost', 'Keep riding');
@@ -186,30 +173,10 @@ export class SummaryPanel {
     foot.append(this.keepBtn, this.endBtn);
 
     surface.append(head, body, foot);
-    this.root.append(scrim, surface);
+    this.root.append(surface);
   }
 
-  /** Variant a: hero score, then a 2-column grid of small tiles. */
-  private bodyCard(rows: Row[]): HTMLElement {
-    const [hero, ...rest] = gridRows(rows);
-    const wrap = el('div', 'sum-body');
-    if (hero) {
-      const h = el('div', 'sum-hero');
-      h.append(el('div', 'sum-hero-value', hero.value));
-      const meta = el('div', 'sum-hero-meta');
-      meta.append(el('span', 'sum-label', hero.label));
-      if (hero.isNew) meta.append(newBestMark());
-      else if (hero.pb) meta.append(el('span', 'sum-pb', hero.pb));
-      h.append(meta);
-      wrap.append(h);
-    }
-    const grid = el('div', 'sum-grid');
-    for (const r of rest) grid.append(this.tile(r));
-    wrap.append(grid);
-    return wrap;
-  }
-
-  /** Variant b: oversized numbers, three columns, generous space. */
+  /** Oversized score, then three columns of tiles (2 then 1 on narrow screens). */
   private bodyBoard(rows: Row[]): HTMLElement {
     const [hero, ...rest] = gridRows(rows);
     const wrap = el('div', 'sum-body');
@@ -227,25 +194,6 @@ export class SummaryPanel {
     for (const r of rest) grid.append(this.tile(r));
     wrap.append(grid);
     return wrap;
-  }
-
-  /** Variant c: a quiet list, label left, value right, best underneath. */
-  private bodySheet(rows: Row[]): HTMLElement {
-    const list = el('div', 'sum-body sum-list');
-    rows.forEach((r, i) => {
-      const row = el('div', 'sum-row');
-      if (i === 0) row.classList.add('is-hero');
-      const left = el('div', 'sum-row-left');
-      left.append(el('span', 'sum-label', r.label));
-      if (r.note && r.label !== 'Jumps') left.append(el('span', 'sum-note', r.note));
-      const right = el('div', 'sum-row-right');
-      right.append(el('span', 'sum-value', r.value));
-      if (r.isNew) right.append(newBestMark());
-      else if (r.pb) right.append(el('span', 'sum-pb', r.pb));
-      row.append(left, right);
-      list.append(row);
-    });
-    return list;
   }
 
   private tile(r: Row): HTMLElement {

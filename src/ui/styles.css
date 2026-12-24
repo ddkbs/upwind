@@ -947,7 +947,7 @@ body,
   }
 }
 
-/* ---------- Session summary (variants a card, b board, c sheet) ---------- */
+/* ---------- Session summary ---------- */
 .sum {
   position: absolute;
   inset: 0;
@@ -969,19 +969,10 @@ body,
     visibility 0s;
 }
 
-.sum-scrim {
-  position: absolute;
-  inset: 0;
-  background: rgba(10, 10, 12, 0.5);
-}
-
 .sum-surface {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--clay-surface);
-  box-shadow: var(--clay-shadow);
-  transition: transform 320ms var(--clay-ease);
 }
 
 .sum-head {
@@ -1099,74 +1090,15 @@ body,
   min-height: 22px;
 }
 
-/* a: compact card */
-.sum-a {
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-}
-
-.sum-a .sum-surface {
-  width: min(380px, 100%);
-  max-height: 100%;
-  overflow-y: auto;
-  padding: 22px 22px 18px;
-  border-radius: 34px;
-  gap: 16px;
-  transform: translateY(10px) scale(0.96);
-}
-
-.sum-a.is-open .sum-surface {
-  transform: none;
-}
-
-.sum-a .sum-hero {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px 4px 2px;
-}
-
-.sum-a .sum-hero-value {
-  font-size: 44px;
-  line-height: 1.05;
-}
-
-.sum-a .sum-hero-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.sum-a .sum-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 14px;
-}
-
-.sum-a .sum-tile {
-  padding: 12px 14px 8px;
-  border-radius: 22px;
-}
-
-.sum-a .sum-value {
-  font-size: 19px;
-}
-
-/* b: full-screen stat board */
-.sum-b {
+/* Full-screen stat board over the dimmed sea */
+.sum {
   align-items: center;
   justify-content: center;
   padding: 24px;
   background: rgba(10, 10, 12, 0.82);
 }
 
-.sum-b .sum-scrim {
-  display: none;
-}
-
-.sum-b .sum-surface {
+.sum-surface {
   width: min(880px, 100%);
   max-height: 100%;
   overflow-y: auto;
@@ -1174,167 +1106,93 @@ body,
   gap: 28px;
   background: transparent;
   box-shadow: none;
+  opacity: 0;
   transform: translateY(10px);
+  transition:
+    transform 320ms var(--clay-ease),
+    opacity 320ms var(--clay-ease);
 }
 
-.sum-b.is-open .sum-surface {
+.sum.is-open .sum-surface {
+  opacity: 1;
   transform: none;
 }
 
-.sum-b .sum-title {
-  font-size: 17px;
-}
-
-.sum-b .sum-hero {
+.sum-hero {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
 }
 
-.sum-b .sum-hero-value {
+.sum-hero-value {
   font-size: clamp(56px, 11vw, 104px);
   line-height: 1;
 }
 
-.sum-b .sum-hero-meta {
+.sum-hero-meta {
   display: flex;
   align-items: center;
   min-height: 22px;
 }
 
-.sum-b .sum-grid {
+.sum-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-top: 28px;
 }
 
-.sum-b .sum-tile {
+.sum-tile {
   padding: 18px 22px 12px;
   border-radius: 28px;
 }
 
-.sum-b .sum-value {
+.sum-value {
   font-size: 32px;
   line-height: 1.15;
 }
 
-.sum-b .sum-foot {
+.sum-foot {
   margin-top: 4px;
 }
 
-/* c: side sheet */
-.sum-c {
-  align-items: stretch;
-  justify-content: flex-end;
-  padding: 12px;
+.sum-note,
+.sum-pb {
+  overflow-wrap: anywhere;
 }
 
-.sum-c .sum-scrim {
-  display: none;
-}
-
-.sum-c .sum-surface {
-  width: min(360px, 100%);
-  padding: 22px 8px 14px;
-  border-radius: 26px;
-  gap: 8px;
-  transform: translateX(24px);
-}
-
-.sum-c.is-open .sum-surface {
-  transform: none;
-}
-
-.sum-c .sum-head {
-  padding: 0 14px 10px;
-}
-
-.sum-c .sum-list {
-  flex: 1;
-  overflow-y: auto;
-}
-
-.sum-c .sum-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 14px;
-  border-radius: 22px;
-}
-
-.sum-c .sum-row {
-  position: relative;
-}
-
-.sum-c .sum-row + .sum-row::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 14px;
-  right: 14px;
-  height: 1px;
-  background: var(--clay-hairline);
-}
-
-.sum-c .sum-row.is-hero {
-  background: var(--clay-field);
-  padding: 16px 14px;
-  margin-bottom: 6px;
-}
-
-.sum-c .sum-row.is-hero + .sum-row::before {
-  display: none;
-}
-
-.sum-c .sum-row-left,
-.sum-c .sum-row-right {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.sum-c .sum-row-right {
-  align-items: flex-end;
-}
-
-.sum-c .sum-value {
-  font-size: 15px;
-}
-
-.sum-c .is-hero .sum-value {
-  font-size: 26px;
-}
-
-.sum-c .sum-foot {
-  padding: 0 8px;
+@media (max-width: 760px) {
+  .sum-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 640px) {
-  .sum-b {
+  .sum {
     align-items: flex-start;
     padding: 12px;
-    background: rgba(10, 10, 12, 0.96);
+    background: rgba(10, 10, 12, 0.94);
   }
-  .sum-b .sum-surface {
+  .sum-surface {
     padding: 20px 8px 16px;
     gap: 20px;
   }
-  .sum-b .sum-grid {
-    grid-template-columns: 1fr 1fr;
+  .sum-grid {
     margin-top: 16px;
   }
-  .sum-b .sum-tile {
+  .sum-tile {
     padding: 14px 16px 8px;
     border-radius: 22px;
   }
-  .sum-b .sum-value {
+  .sum-value {
     font-size: 24px;
   }
-  .sum-c {
-    padding: 8px;
+}
+
+@media (max-width: 340px) {
+  .sum-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1343,5 +1201,6 @@ body,
   .sum-surface,
   .sum-btn {
     transition: none;
+    transform: none;
   }
 }
