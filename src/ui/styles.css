@@ -1328,3 +1328,67 @@ body,
   }
 }
 
+/* Summary block */
+.sum-challenges {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 18px 22px 14px;
+  border-radius: 28px;
+  background: var(--clay-field);
+}
+
+.sum-challenges-head {
+  display: flex;
+  justify-content: space-between;
+}
+
+.sum-challenge-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sum-challenge {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 6px 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.sum-challenge-mark {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.sum-challenge.is-done .sum-challenge-mark {
+  background:
+    radial-gradient(circle at 62% 30%, #A4F2D6 0%, transparent 46%),
+    radial-gradient(circle at 40% 70%, #5FDDB4 0%, #2FB39A 100%);
+}
+
+.sum-challenge-title {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.sum-challenge-bar {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 640px) {
+  .sum-challenge-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sum-challenges {
+    padding: 14px 16px 12px;
+    border-radius: 22px;
+  }
+}

@@ -3,7 +3,7 @@ import { TutorialOverlay } from './TutorialOverlay';
 import { ScorePill } from './ScorePill';
 import { TrickFeed } from './TrickFeed';
 import { ChallengePill } from './ChallengePill';
-import { ChallengeTracker } from '../game/challenges';
+import { ChallengeTracker, type ChallengeProgress } from '../game/challenges';
 import { WIPEOUT_BANNER, bannerLingerMs } from './bannerState';
 import { SummaryPanel, type SummaryData } from './SummaryPanel';
 import { EMPTY_STATS, type LandingInfo, type SessionExtras, type SessionStats } from './sessionTypes';
@@ -660,6 +660,7 @@ export class Hud {
       bestTrickName: this.bestTrick.name,
       bests,
       newBests: findNewBests(sessionValues(stats, total), bests),
+      challenges: this.challengeSnapshot(st),
     };
   }
 
@@ -688,6 +689,11 @@ export class Hud {
       this.trickFeed.pushChallenge(def.title);
     }
     this.challengePill.update(this.challenges.snapshot(input));
+  }
+
+  /** Challenge progress for the summary block. */
+  private challengeSnapshot(st: SimulationState & SessionExtras): ChallengeProgress[] {
+    return this.challenges?.snapshot(this.challengeInput(st)) ?? [];
   }
 
   /** Dev helpers (exposed as window.__upwindHud in dev builds). */

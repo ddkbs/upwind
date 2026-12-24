@@ -1,4 +1,5 @@
 import type { BestKey, SpotBests } from './highscores';
+import type { ChallengeProgress } from '../game/challenges';
 import type { SessionStats } from './sessionTypes';
 
 export interface SummaryData {
@@ -9,6 +10,7 @@ export interface SummaryData {
   /** Stored personal bests for this spot (before this session is saved). */
   bests: SpotBests;
   newBests: ReadonlySet<BestKey>;
+  challenges?: readonly ChallengeProgress[];
 }
 
 export interface SummaryCallbacks {
@@ -162,6 +164,7 @@ export class SummaryPanel {
     head.append(el('div', 'sum-title', 'Session'), el('div', 'sum-spot', d.spotName));
 
     const body = this.bodyBoard(rows);
+    if (d.challenges?.length) body.append(this.challengeBlock(d.challenges));
 
     const foot = el('div', 'sum-foot');
     this.keepBtn = el('button', 'sum-btn sum-btn-ghost', 'Keep riding');
@@ -194,6 +197,30 @@ export class SummaryPanel {
     for (const r of rest) grid.append(this.tile(r));
     wrap.append(grid);
     return wrap;
+  }
+
+  private challengeBlock(items: readonly ChallengeProgress[]): HTMLElement {
+    const done = items.filter((p) => p.done).length;
+    const block = el('div', 'sum-challenges');
+    const head = el('div', 'sum-challenges-head');
+    head.append(el('div', 'sum-label', 'Challenges'), el('div', 'sum-label', `${done}/${items.length}`));
+    const list = el('ul', 'sum-challenge-list');
+    for (const p of items) {
+      const li = el('li', `sum-challenge${p.done ? ' is-done' : ''}`);
+      li.append(
+        el('span', 'sum-challenge-mark'),
+        el('span', 'sum-challenge-title', p.def.title),
+        el('span', 'sum-note', p.done ? 'Done' : p.detail || 'Not yet'),
+      );
+      const bar = el('span', 'sum-challenge-bar');
+      const fill = el('span', '');
+      fill.style.width = `${Math.round(p.progress * 100)}%`;
+      bar.append(fill);
+      li.append(bar);
+      list.append(li);
+    }
+    block.append(head, list);
+    return block;
   }
 
   private tile(r: Row): HTMLElement {
