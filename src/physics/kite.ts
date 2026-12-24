@@ -27,6 +27,12 @@ const OSWALD_EFFICIENCY = 0.72;
 const LINE_BRIDLE_CD = 0.06;
 const WATER_CRASH_CLEARANCE_M = 0.6;
 const SUBSTEPS = 4;
+/** Apparent-wind speed at which aero force saturates (soft cap), m/s */
+const AERO_SPEED_SOFT_CAP_MS = 26;
+/** Below this apparent-wind speed the aero force is untouched, m/s */
+const AERO_SPEED_KNEE_MS = 18;
+/** Hard safety ceiling on line tension (rider would be unhooked / kite depowered), N */
+const MAX_LINE_TENSION_N = 5000;
 
 interface WindWindowFrame {
   dw: Vec3;
@@ -412,7 +418,15 @@ export function stepKite(
     aoaRad = baseAoa + dynamicAoaPerturb;
 
     const { cl, cd } = computeAirfoilPolars(aoaRad, spec);
-    const dynamicPressure = 0.5 * AIR_DENSITY * vAppMag * vAppMag;
+    // LEI canopies depower/deform under load, so aero force saturates instead of growing with
+    // v^2 forever (a sheeted kite diving at 3x wind speed would otherwise pull >10 kN).
+    const vAeroEff =
+      vAppMag <= AERO_SPEED_KNEE_MS
+        ? vAppMag
+        : AERO_SPEED_KNEE_MS +
+          (AERO_SPEED_SOFT_CAP_MS - AERO_SPEED_KNEE_MS) *
+            Math.tanh((vAppMag - AERO_SPEED_KNEE_MS) / (AERO_SPEED_SOFT_CAP_MS - AERO_SPEED_KNEE_MS));
+    const dynamicPressure = 0.5 * AIR_DENSITY * vAeroEff * vAeroEff;
     const liftN = dynamicPressure * spec.areaM2 * cl;
     const dragN = dynamicPressure * spec.areaM2 * (cd + LINE_BRIDLE_CD);
 
@@ -427,8 +441,14 @@ export function stepKite(
       liftDir = length(liftTanOnly) > 1e-4 ? normalize(liftTanOnly) : radial;
     }
 
-    const liftForce = scale(liftDir, liftN);
-    const dragForce = scale(vAppDir, dragN);
+    // Reverse flow (kite sliding trailing-edge first, e.g. during a hard loop with a slack
+    // line): a real canopy collapses/luffs instead of generating lift. Without this the lift
+    // vector points along the motion, so lift ~ v^2 accelerates the kite and diverges.
+    const reverseFlow = dot(vAppDir, forward);
+    const liftGate = 1 - smoothstep(0.05, 0.45, reverseFlow);
+    const reverseDragBoost = 1 + 1.5 * (1 - liftGate);
+    const liftForce = scale(liftDir, liftN * liftGate);
+    const dragForce = scale(vAppDir, dragN * reverseDragBoost);
     const gravityForce = scale(WORLD_UP, -spec.massKg * GRAVITY);
     const aeroForce = add(liftForce, dragForce);
     const totalForce = add(aeroForce, gravityForce);
@@ -487,7 +507,7 @@ export function stepKite(
     const postTanVel = sub(vel, harnessVel);
     const tanSpeedSq = dot(postTanVel, postTanVel);
     const centripetalN = (spec.massKg * tanSpeedSq) / spec.lineLengthM;
-    lineTensionN = Math.max(0, radialForceMag + centripetalN);
+    lineTensionN = clamp(radialForceMag + centripetalN, 0, MAX_LINE_TENSION_N);
     radial = nextRadial;
   }
 
