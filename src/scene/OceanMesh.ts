@@ -168,6 +168,8 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyHorizon;
 uniform vec3 uSkyZenith;
+uniform vec3 uReflectTint;   // per-spot colour grade of the reflected sky (1,1,1 = untouched)
+uniform vec2 uReflectAmt;    // x: fresnel scale, y: sun-glint scale
 uniform vec2 uWindDir;
 uniform float uWindKnots;
 uniform vec3 uRiderPos;
@@ -364,7 +366,8 @@ void main() {
   float sunReflGlow = pow(max(dot(R, L), 0.0), 12.0);
   skyRefl += uSunColor * sunReflGlow * 0.35;
 
-  float fresnel = clamp(0.02 + 0.94 * pow(1.0 - NdotV, 5.0), 0.02, 0.86);
+  skyRefl *= uReflectTint;
+  float fresnel = clamp(0.02 + 0.94 * pow(1.0 - NdotV, 5.0), 0.02, 0.86) * uReflectAmt.x;
   // Tame the cyan: pull the refracted body slightly toward its luma, more so with distance
   float bodyLuma = dot(refractedColor, vec3(0.299, 0.587, 0.114));
   float farDesat = smoothstep(60.0, 900.0, camDist);
@@ -377,7 +380,7 @@ void main() {
   float specTight = ggxSpecular(N, V, L, 0.052) * 1.35;
   float specBroad = ggxSpecular(N, V, L, 0.19) * 0.36;
   float sunVis = smoothstep(0.0, 0.12, L.y);
-  surfaceColor += uSunColor * (specGlint + specTight + specBroad) * NdotL * sunVis * (0.38 + 0.62 * fresnel);
+  surfaceColor += uSunColor * (specGlint + specTight + specBroad) * uReflectAmt.y * NdotL * sunVis * (0.38 + 0.62 * fresnel);
 
   // --- Organic lacy whitewater foam ---
   vec2 foamDrift = uWindDir * (uTime * 0.28);
@@ -590,6 +593,8 @@ export class OceanMesh {
         uDeepColor: { value: new THREE.Color('#052744') },
         uSunDir: { value: new THREE.Vector3(0.4, 0.5, -0.75).normalize() },
         uSunColor: { value: new THREE.Color('#fff1d4') },
+        uReflectTint: { value: new THREE.Vector3(1, 1, 1) },
+        uReflectAmt: { value: new THREE.Vector2(1, 1) },
         uSkyHorizon: { value: new THREE.Color('#b5d6e6') },
         uSkyZenith: { value: new THREE.Color('#1a5ba8') },
         uWindDir: { value: new THREE.Vector2(1, 0) },
@@ -637,6 +642,11 @@ export class OceanMesh {
         sp.set(0, 0);
       }
     }
+
+    // Overcast spots: darker, colder reflection so the sea reads as deep green-blue rather than silver
+    const rocky = spot.id === 'rocky-coast';
+    if (uniforms.uReflectTint) (uniforms.uReflectTint.value as THREE.Vector3).set(...(rocky ? [0.46, 0.6, 0.66] : [1, 1, 1]) as [number, number, number]);
+    if (uniforms.uReflectAmt) (uniforms.uReflectAmt.value as THREE.Vector2).set(rocky ? 0.62 : 1, rocky ? 0.4 : 1);
 
     // Match warm sun glint tint to spot elevation
     if (uniforms.uSunColor) {
