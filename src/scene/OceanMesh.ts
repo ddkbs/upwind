@@ -595,9 +595,10 @@ export class OceanMesh {
     if (uniforms.uRiderPos) (uniforms.uRiderPos.value as THREE.Vector3).copy(riderPos);
 
     const count = Math.min(wakePoints.length, MAX_WAKE_POINTS);
+    const startIdx = wakePoints.length - count;
     if (uniforms.uWakeCount) uniforms.uWakeCount.value = count;
     for (let i = 0; i < count; i++) {
-      const src = wakePoints[i];
+      const src = wakePoints[startIdx + i];
       const dst = this.wakeUniforms[i];
       if (src && dst) {
         dst.set(src.x, src.z, src.age, src.intensity);

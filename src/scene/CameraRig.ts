@@ -45,6 +45,15 @@ export class CameraRig {
     return this.mode;
   }
 
+  /**
+   * Resets damping state so the next update() snaps cleanly to the rider
+   * without swooping across the ocean after a spot switch or rider reset.
+   */
+  public reset(): void {
+    this.initialized = false;
+    this.cinematicPhase = 0;
+  }
+
   public update(
     camera: THREE.PerspectiveCamera,
     state: SimulationState,

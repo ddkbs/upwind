@@ -98,6 +98,12 @@ export class SceneController {
     this.sky.updateSpot(spot, this.renderer);
     this.ocean.updateSpot(spot);
     this.coastline.rebuildForSpot(spot);
+    this.resetView();
+  }
+
+  public resetView(): void {
+    this.spray.reset();
+    this.cameraRig.reset();
   }
 
   public setCameraMode(mode: CameraMode): void {

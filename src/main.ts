@@ -53,6 +53,7 @@ function bootstrap(): void {
     onResetRider: () => {
       sim.reset();
       controls.clearTransientInputs();
+      sceneController?.resetView();
     },
     onTutorialOpenChange: (open: boolean) => {
       controls.setPaused(open);

@@ -230,6 +230,30 @@ export class SpraySystem {
     return this.wakePoints;
   }
 
+  /**
+   * Clears all active spray particles, wake foam trail, and landing/crash edge detectors.
+   * Call on spot switch or rider reset so old trails/splashes don't leak across teleports.
+   */
+  public reset(): void {
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      this.ages[i] = 10;
+      this.lifetimes[i] = 1;
+      this.alphas[i] = 0;
+      this.sizes[i] = 0;
+    }
+    this.cursor = 0;
+    this.roosterAccum = 0;
+    this.spindriftAccum = 0;
+    this.wakeAccum = 0;
+    this.wasAirborne = false;
+    this.wasCrashing = false;
+    this.peakHeightBeforeLand = 0;
+    this.wakePoints.length = 0;
+
+    (this.geometry.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
+    (this.geometry.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
   public update(
     board: BoardState,
     rider: RiderState,
