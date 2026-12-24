@@ -2,6 +2,7 @@ import './styles.css';
 import { TutorialOverlay } from './TutorialOverlay';
 import { ScorePill } from './ScorePill';
 import { TrickFeed } from './TrickFeed';
+import { WIPEOUT_BANNER, bannerLingerMs } from './bannerState';
 import { SummaryPanel, type SummaryData } from './SummaryPanel';
 import { EMPTY_STATS, type LandingInfo, type SessionExtras, type SessionStats } from './sessionTypes';
 import { findNewBests, loadBests, recordSession, sessionValues } from './highscores';
@@ -729,7 +730,7 @@ export class Hud {
       state.rider.posture === 'grabbing';
     let liveText = '';
     if (state.rider.posture === 'crashing') {
-      liveText = 'Wipeout — press R to relaunch';
+      liveText = WIPEOUT_BANNER;
     } else if (state.activeTrick && airborne) {
       liveText = formatTrickBanner(state.activeTrick);
     }
@@ -742,7 +743,7 @@ export class Hud {
       }
     } else if (this.bannerHideAtMs === Infinity) {
       // Live text just ended (landed, or stale callout): start the linger timer
-      this.bannerHideAtMs = nowMs + BANNER_LINGER_MS;
+      this.bannerHideAtMs = nowMs + bannerLingerMs(this.lastBannerText, BANNER_LINGER_MS);
     }
     const bannerVisible = nowMs < this.bannerHideAtMs;
     if (bannerVisible !== this.lastBannerVisible) {
