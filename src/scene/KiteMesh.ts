@@ -402,6 +402,29 @@ function createCanopyTexture(theme: KiteTheme): THREE.CanvasTexture | null {
   }
   ctx.stroke();
 
+  // Subtle diagonal carbon-weave twill texture on Stealth Black canopy
+  if (theme.id === 'stealth-black') {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(205, 218, 240, 0.045)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let d = -height; d < width + height; d += 12) {
+      ctx.moveTo(d, 0);
+      ctx.lineTo(d + height, height);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let d = -height; d < width + height; d += 24) {
+      ctx.moveTo(d + height, 0);
+      ctx.lineTo(d, height);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // 8. Minimal technical typography (crisp, low-key contrast)
   ctx.save();
   ctx.textAlign = 'center';
@@ -427,6 +450,66 @@ function createCanopyTexture(theme: KiteTheme): THREE.CanvasTexture | null {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates a tileable 128x128 ripstop weave height/bump map so specular
+ * sunlight breaks across woven canopy threads instead of looking like flat plastic.
+ */
+function createRipstopBumpTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#787878';
+  ctx.fillRect(0, 0, size, size);
+
+  // Fine woven twill base
+  ctx.strokeStyle = '#989898';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i < size; i += 4) {
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, size);
+    ctx.moveTo(0, i);
+    ctx.lineTo(size, i);
+  }
+  ctx.stroke();
+
+  // Raised ripstop reinforcement grid threads
+  ctx.strokeStyle = '#d4d4d4';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let i = 0; i < size; i += 16) {
+    ctx.moveTo(i + 0.5, 0);
+    ctx.lineTo(i + 0.5, size);
+    ctx.moveTo(0, i + 0.5);
+    ctx.lineTo(size, i + 0.5);
+  }
+  ctx.stroke();
+
+  // Subtle diagonal carbon-weave ridges
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let d = -size; d < size * 2; d += 8) {
+    ctx.moveTo(d, 0);
+    ctx.lineTo(d + size, size);
+  }
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 8);
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
 }
@@ -472,6 +555,7 @@ export class KiteMesh {
   private readonly barQrCuffMat: THREE.MeshStandardMaterial;
 
   private canopyTexture: THREE.CanvasTexture | null = null;
+  private canopyBumpTexture: THREE.CanvasTexture | null = null;
   private currentThemeId: KiteThemeId = DEFAULT_KITE_THEME;
   private currentTheme: KiteTheme = KITE_THEMES[DEFAULT_KITE_THEME];
 
@@ -542,15 +626,19 @@ export class KiteMesh {
     this.canopyFlutterWeights = flutterWeights;
     this.disposableGeometries.push(geometry);
 
+    this.canopyBumpTexture = createRipstopBumpTexture();
+
     this.canopyMaterial = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       roughness: this.currentTheme.canopyRoughness,
       metalness: 0.02,
       clearcoat: this.currentTheme.canopyClearcoat,
-      clearcoatRoughness: 0.42,
+      clearcoatRoughness: 0.36,
       sheen: this.currentTheme.canopySheen,
-      sheenRoughness: 0.55,
+      sheenRoughness: 0.45,
       sheenColor: new THREE.Color(this.currentTheme.canopySheenColor),
+      bumpMap: this.canopyBumpTexture,
+      bumpScale: 0.008,
       emissive: new THREE.Color(this.currentTheme.canopyBacklightColor),
       emissiveIntensity: this.currentTheme.canopyBacklightBase,
       side: THREE.DoubleSide,
@@ -572,10 +660,10 @@ export class KiteMesh {
     });
     this.seamRingMat = new THREE.MeshPhysicalMaterial({
       color: this.currentTheme.seamRingColor,
-      roughness: Math.min(0.6, this.currentTheme.leRoughness + 0.08),
-      metalness: this.currentTheme.leMetalness * 0.9,
-      clearcoat: 0.16,
-      clearcoatRoughness: 0.45,
+      roughness: Math.min(0.48, this.currentTheme.leRoughness + 0.06),
+      metalness: Math.min(0.42, this.currentTheme.leMetalness + 0.1),
+      clearcoat: 0.38,
+      clearcoatRoughness: 0.24,
     });
     this.reinforcementMat = new THREE.MeshStandardMaterial({
       color: this.currentTheme.reinforcementColor,
@@ -687,8 +775,8 @@ export class KiteMesh {
     this.dacronMat.clearcoatRoughness = theme.leClearcoatRoughness;
 
     this.seamRingMat.color.set(theme.seamRingColor);
-    this.seamRingMat.roughness = Math.min(0.6, theme.leRoughness + 0.08);
-    this.seamRingMat.metalness = theme.leMetalness * 0.9;
+    this.seamRingMat.roughness = Math.min(0.48, theme.leRoughness + 0.06);
+    this.seamRingMat.metalness = Math.min(0.42, theme.leMetalness + 0.1);
 
     this.reinforcementMat.color.set(theme.reinforcementColor);
     this.collarAccentMat.color.set(theme.collarAccentColor);
@@ -1283,5 +1371,6 @@ export class KiteMesh {
       mat.dispose();
     }
     this.canopyTexture?.dispose();
+    this.canopyBumpTexture?.dispose();
   }
 }
