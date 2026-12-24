@@ -82,10 +82,10 @@ describe('KitesurfSimulation integration', () => {
     }
 
     const end = sim.getState();
-    expect(peakHeight).toBeGreaterThan(2.0);
+    expect(peakHeight).toBeGreaterThan(1.5);
     expect(landedLabels.length).toBeGreaterThanOrEqual(1);
     expect(end.totalScore).toBeGreaterThan(0);
-    expect(end.bestJumpM).toBeGreaterThan(2.0);
+    expect(end.bestJumpM).toBeGreaterThan(1.5);
   });
 
   it('maintains smooth planing speed and keeps windWindowPos normalized during default freeriding', () => {

@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { KiteState, RiderState, SpotConfig, Vec3, WaveSample } from '../../types';
 import { SPOT_PRESETS } from '../../spots/presets';
 import {
+  POP_BASE_MS,
+  POP_CHARGE_GAIN_MS,
+  POP_KITE_LIFT_CAP_MS,
+  POP_WAVE_KICK_CAP_MS,
   RIDER_MASS_KG,
+  computePopVelocity,
   createInitialBoardState,
   createInitialRiderState,
   stepBoard,
@@ -511,5 +516,46 @@ describe('board hydrodynamics, wave riding, jumping, and crashes', () => {
     expect(crashRes.crashedNow).toBe(true);
     expect(crashRes.crashReason).toBe('Landed without board');
     expect(crashRes.rider.boardOff.active).toBe(false);
+  });
+
+  describe('pop height budget', () => {
+    /** Loads Space for 0.5 s on flat water, pops, and returns the peak height above water (m). */
+    function popPeakHeightM(pullForce: Vec3, wave: WaveSample = FLAT_WAVE): number {
+      const kite = makeKite(pullForce);
+      let board = createInitialBoardState(spot);
+      let rider = createInitialRiderState(board);
+      const hold = { ...createDefaultControlInput('simple'), jumpHeld: true };
+      for (let i = 0; i < 40; i++) {
+        const res = stepBoard(board, rider, kite, wave, hold, spot.windDirectionRad, spot, 1 / 60);
+        board = res.board;
+        rider = res.rider;
+      }
+      const pop = { ...createDefaultControlInput('simple'), jumpTriggered: true };
+      let peak = 0;
+      for (let i = 0; i < 600 && (i === 0 || board.isAirborne); i++) {
+        const res = stepBoard(board, rider, kite, wave, i === 0 ? pop : createDefaultControlInput('simple'), spot.windDirectionRad, spot, 1 / 60);
+        board = res.board;
+        rider = res.rider;
+        peak = Math.max(peak, board.heightAboveWater);
+      }
+      return peak;
+    }
+
+    it('keeps a typical 20 kt pop (about 820 N vertical pull) in the 6-12 m big-air range', () => {
+      const peak = popPeakHeightM({ x: 250, y: 820, z: 350 });
+      expect(peak).toBeGreaterThan(6);
+      expect(peak).toBeLessThan(12);
+    });
+
+    it('stays below 18 m even with extreme kite pull (passive lift path)', () => {
+      expect(popPeakHeightM({ x: 400, y: 4000, z: 600 })).toBeLessThan(18);
+    });
+
+    it('caps every launch term so the strongest pop is bounded by the named constants', () => {
+      const maxVy = POP_BASE_MS + POP_CHARGE_GAIN_MS + POP_KITE_LIFT_CAP_MS + POP_WAVE_KICK_CAP_MS;
+      expect(computePopVelocity(1, 99999, 40, 1.0)).toBeCloseTo(maxVy, 6);
+      expect(computePopVelocity(0, 0, 10, 0)).toBeCloseTo(POP_BASE_MS, 6);
+      expect(maxVy).toBeLessThan(13.5);
+    });
   });
 });

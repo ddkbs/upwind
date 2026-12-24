@@ -22,7 +22,30 @@ const WATER_CONTACT_MARGIN_M = 0.25;
 const SHORE_BUFFER_M = 3.5;
 const MAX_COAST_X = 720;
 const POP_CHARGE_TIME_S = 0.45;
+/** After touchdown the kite cannot passively bounce the rider back up for this long */
+const LANDING_COOLDOWN_S = 0.8;
 const CRASH_DURATION_S = 2.2;
+
+// --- Pop / launch tuning -----------------------------------------------------
+// Launch vertical speed = base + charge + kite lift + wave kick (each capped), so
+// the strongest possible pop is POP_BASE + POP_CHARGE_GAIN + POP_KITE_LIFT_CAP +
+// POP_WAVE_KICK_CAP = 12.9 m/s. In the air the kite can only offset part of
+// gravity (AIR_KITE_LIFT_MAX_G), which keeps hangtime long but height sane:
+// ~6-12 m at 20 kt, ~15-18 m only with strong wind, kite sent and a wave kicker.
+/** Vertical speed (m/s) of a zero-charge pop */
+export const POP_BASE_MS = 3.6;
+/** Extra vertical speed (m/s) at full popCharge */
+export const POP_CHARGE_GAIN_MS = 3.8;
+/** Vertical speed (m/s) per m/s^2 of vertical kite pull acceleration at takeoff */
+export const POP_KITE_LIFT_GAIN = 0.35;
+export const POP_KITE_LIFT_CAP_MS = 3.0;
+/** Vertical speed (m/s) per m/s of forward speed up a wave face (times sin of slope) */
+export const POP_WAVE_KICK_GAIN = 0.9;
+export const POP_WAVE_KICK_CAP_MS = 2.5;
+/** Vertical speed (m/s) of a passive kite-lift launch before its capped excess-pull term */
+const PASSIVE_LIFT_BASE_MS = 2.4;
+/** Largest share of gravity the kite may cancel while the rider is airborne */
+export const AIR_KITE_LIFT_MAX_G = 0.5;
 
 export interface StepBoardResult {
   board: BoardState;
@@ -31,6 +54,29 @@ export interface StepBoardResult {
   crashReason: string;
   landedJumpHeightM: number;
   completedJibe: boolean;
+}
+
+/**
+ * Launch vertical speed (m/s) of an active pop:
+ * base + charge + kite lift + wave kick, each term capped (see POP_* constants).
+ */
+export function computePopVelocity(
+  popCharge: number,
+  kitePullY: number,
+  forwardSpeedMs: number,
+  waveSlopeRad: number,
+): number {
+  const charge = clamp(popCharge, 0, 1) * POP_CHARGE_GAIN_MS;
+  const kiteLift = clamp(
+    Math.max(0, kitePullY / RIDER_MASS_KG) * POP_KITE_LIFT_GAIN,
+    0,
+    POP_KITE_LIFT_CAP_MS,
+  );
+  const waveKick =
+    waveSlopeRad > 0.06
+      ? clamp(Math.max(0, forwardSpeedMs) * Math.sin(waveSlopeRad) * POP_WAVE_KICK_GAIN, 0, POP_WAVE_KICK_CAP_MS)
+      : 0;
+  return POP_BASE_MS + charge + kiteLift + waveKick;
 }
 
 function createAttachedBoardOffState(throwsCompleted = 0): BoardOffState {
@@ -109,6 +155,7 @@ export function createInitialRiderState(board: BoardState): RiderState {
     crashTimer: 0,
     crashReason: '',
     popCharge: 0,
+    landingCooldownS: 0,
     harnessPos,
     barPos,
     headPos,
@@ -377,6 +424,7 @@ export function stepBoard(
   let airRollRad = rider.airRollRad;
   let boardOff: BoardOffState = rider.boardOff;
   let popCharge = rider.popCharge;
+  let landingCooldownS = Math.max(0, rider.landingCooldownS - safeDt);
   let crashTimer = rider.crashTimer;
   let activeCrashReason = rider.crashReason;
 
@@ -446,6 +494,7 @@ export function stepBoard(
           crashTimer,
           crashReason: activeCrashReason,
           popCharge,
+          landingCooldownS,
         },
         kite,
         input,
@@ -474,6 +523,7 @@ export function stepBoard(
     jibeTimer = 0;
     jibeTargetHeadingRad = headingRad;
     posture = 'riding';
+    landingCooldownS = LANDING_COOLDOWN_S;
   }
 
   // Board horizontal basis
@@ -687,15 +737,12 @@ export function stepBoard(
     // Pop & Jump launch check (King-of-the-Air Big Air boost)
     if (!crashedNow) {
       const activePop = input.jumpTriggered || (!input.jumpHeld && popCharge > 0.15);
-      const passiveKiteLift = !isJibing && kite.pullForce.y > RIDER_MASS_KG * GRAVITY * 1.12;
+      const passiveKiteLift =
+        !isJibing && landingCooldownS <= 0 && kite.pullForce.y > RIDER_MASS_KG * GRAVITY * 1.12;
       const steepKickerLaunch = !isJibing && waveSlopeRad > 0.24 && newVFwd > 8.0;
 
       if (activePop) {
-        const popImpulse = 3.6 + popCharge * 5.2;
-        const kiteLiftBoost = Math.max(0, kite.pullForce.y / RIDER_MASS_KG) * 0.72;
-        const waveRampBoost =
-          waveSlopeRad > 0.06 ? Math.max(0, newVFwd) * Math.sin(waveSlopeRad) * 1.35 : 0;
-        vy = Math.max(vy, popImpulse + kiteLiftBoost + waveRampBoost);
+        vy = Math.max(vy, computePopVelocity(popCharge, kite.pullForce.y, newVFwd, waveSlopeRad));
         posY = wave.height + 0.3;
         isAirborne = true;
         jibeTimer = 0;
@@ -703,14 +750,17 @@ export function stepBoard(
         posture = 'airborne';
       } else if (passiveKiteLift) {
         const excessG = kite.pullForce.y / RIDER_MASS_KG - GRAVITY;
-        vy = Math.max(vy, 2.4 + Math.max(0, excessG) * 0.55);
+        vy = Math.max(
+          vy,
+          PASSIVE_LIFT_BASE_MS + clamp(Math.max(0, excessG) * 0.55, 0, POP_KITE_LIFT_CAP_MS),
+        );
         posY = wave.height + 0.3;
         isAirborne = true;
         jibeTimer = 0;
         popCharge = 0;
         posture = 'airborne';
       } else if (steepKickerLaunch) {
-        vy = Math.max(vy, newVFwd * Math.sin(waveSlopeRad) * 1.15);
+        vy = Math.max(vy, Math.min(newVFwd * Math.sin(waveSlopeRad) * 1.15, POP_WAVE_KICK_CAP_MS + POP_BASE_MS));
         posY = wave.height + 0.3;
         isAirborne = true;
         jibeTimer = 0;
@@ -764,7 +814,8 @@ export function stepBoard(
     const dragCoeff = 0.025 * speed3D;
 
     const ax = kite.pullForce.x / RIDER_MASS_KG - dragCoeff * vx;
-    const ay = kite.pullForce.y / RIDER_MASS_KG - GRAVITY - dragCoeff * vy;
+    const kiteLiftAccel = Math.min(kite.pullForce.y / RIDER_MASS_KG, GRAVITY * AIR_KITE_LIFT_MAX_G);
+    const ay = kiteLiftAccel - GRAVITY - dragCoeff * vy;
     const az = kite.pullForce.z / RIDER_MASS_KG - dragCoeff * vz;
 
     vx += ax * safeDt;
@@ -900,6 +951,7 @@ export function stepBoard(
       crashTimer,
       crashReason: activeCrashReason,
       popCharge,
+      landingCooldownS,
     },
     kite,
     input,

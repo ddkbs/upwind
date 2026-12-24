@@ -255,6 +255,8 @@ export interface RiderState {
   crashReason: string;
   /** Pop load charge [0, 1] while holding Space on water */
   popCharge: number;
+  /** Seconds after a landing during which passive kite lift cannot re-launch the rider */
+  landingCooldownS: number;
   /** World-space harness attachment point */
   harnessPos: Vec3;
   /** World-space control bar center */
