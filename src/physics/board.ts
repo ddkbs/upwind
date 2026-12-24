@@ -1,4 +1,5 @@
 import type {
+  BoardLanding,
   BoardOffState,
   BoardState,
   ControlInput,
@@ -10,6 +11,7 @@ import type {
   WaveSample,
 } from '../types';
 import { GRAVITY } from './waves';
+import { gradeLanding } from './tricks';
 import { addScaled, clamp, dot, length, lerp, normalize, smoothstep, sub, wrapAngle } from './vec3';
 
 /** Combined mass of rider, harness, wetsuit, and twin-tip board (kg) */
@@ -24,6 +26,8 @@ const MAX_COAST_X = 720;
 const POP_CHARGE_TIME_S = 0.45;
 /** After touchdown the kite cannot passively bounce the rider back up for this long */
 const LANDING_COOLDOWN_S = 0.8;
+/** Share of horizontal speed kept after a sketchy landing */
+const SKETCHY_LANDING_SPEED_KEEP = 0.7;
 const CRASH_DURATION_S = 2.2;
 
 // --- Pop / launch tuning -----------------------------------------------------
@@ -102,6 +106,8 @@ export interface StepBoardResult {
   crashReason: string;
   landedJumpHeightM: number;
   completedJibe: boolean;
+  /** Set on the step the rider touches down after being airborne */
+  landing: BoardLanding | null;
 }
 
 /**
@@ -309,6 +315,7 @@ export function stepBoard(
       crashReason: '',
       landedJumpHeightM: 0,
       completedJibe: false,
+      landing: null,
     };
   }
   const safeDt = clamp(dt, 0, 0.05);
@@ -317,6 +324,7 @@ export function stepBoard(
   let crashReason = '';
   let landedJumpHeightM = 0;
   let completedJibe = false;
+  let landing: BoardLanding | null = null;
 
   // Wind and upwind unit directions in XZ plane
   const windDir: Vec3 = { x: Math.cos(windDirRad), y: 0, z: Math.sin(windDirRad) };
@@ -380,6 +388,7 @@ export function stepBoard(
       crashReason: '',
       landedJumpHeightM: 0,
       completedJibe: false,
+      landing: null,
     };
   }
 
@@ -449,6 +458,7 @@ export function stepBoard(
       crashReason: '',
       landedJumpHeightM: 0,
       completedJibe: false,
+      landing: null,
     };
   }
 
@@ -488,21 +498,20 @@ export function stepBoard(
 
   // Check landing transition from airborne to water
   if (isAirborne && heightAboveWater <= 0.18 && vy <= 0.5) {
-    const rollErr = Math.abs(wrapAngle(airRollRad));
-    const pitchErr = Math.abs(wrapAngle(airPitchRad));
-    const steepNoseDown = pitchRad < -0.65 && vy < -3.5;
+    landing = gradeLanding({
+      airRollRad,
+      airPitchRad,
+      headingRad,
+      travelAngleRad: Math.atan2(vz, vx),
+      horizontalSpeedMs: Math.hypot(vx, vz),
+      vy,
+      pitchRad,
+      boardOff: boardOff.active,
+    });
 
-    if (boardOff.active || rollErr > 0.92 || pitchErr > 0.92 || steepNoseDown) {
+    if (landing.grade === 'crash') {
       crashedNow = true;
-      if (boardOff.active) {
-        crashReason = 'Landed without board';
-      } else if (rollErr > 0.92) {
-        crashReason = 'Landed inverted mid-roll';
-      } else if (pitchErr > 0.92) {
-        crashReason = 'Over-rotated jump landing';
-      } else {
-        crashReason = 'Nose-dived on landing';
-      }
+      crashReason = landing.crashReason;
       posture = 'crashing';
       crashTimer = CRASH_DURATION_S;
       activeCrashReason = crashReason;
@@ -565,11 +574,16 @@ export function stepBoard(
         crashReason,
         landedJumpHeightM: 0,
         completedJibe: false,
+        landing,
       };
     }
 
-    // Clean landing!
+    // Survived: sketchy landings scrub speed
     landedJumpHeightM = Math.max(0.5, (vy * vy) / (2 * GRAVITY));
+    if (landing.grade === 'sketchy') {
+      vx *= SKETCHY_LANDING_SPEED_KEEP;
+      vz *= SKETCHY_LANDING_SPEED_KEEP;
+    }
     isAirborne = false;
     posY = wave.height;
     vy = 0;
@@ -1021,5 +1035,6 @@ export function stepBoard(
     crashReason,
     landedJumpHeightM,
     completedJibe,
+    landing,
   };
 }

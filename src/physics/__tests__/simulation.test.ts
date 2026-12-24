@@ -168,9 +168,10 @@ describe('KitesurfSimulation integration', () => {
     }
     sim.stepFixed(FIXED_DT, { ...input, jumpHeld: false, jumpTriggered: true, sheet: 0.95 });
 
-    // Fly up above 1.2m and trigger board throw
-    for (let i = 0; i < 40; i++) {
-      sim.stepFixed(FIXED_DT, input);
+    // Fly up above 1.0m (whichever launch got us there) and trigger board throw
+    for (let i = 0; i < 360; i++) {
+      const s = sim.stepFixed(FIXED_DT, input);
+      if (s.board.isAirborne && s.board.heightAboveWater > 1.0) break;
     }
     sim.stepFixed(FIXED_DT, { ...input, boardThrowTriggered: true });
     expect(sim.getState().rider.boardOff.active).toBe(true);

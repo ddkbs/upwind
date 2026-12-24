@@ -1,4 +1,5 @@
 import type {
+  BoardLanding,
   BoardState,
   GrabType,
   KiteState,
@@ -32,6 +33,84 @@ const TRIPLE_ROTATION_THRESHOLD_RAD = Math.PI * 5.65;
 const JUMP_MIN_HEIGHT_M = 1.5;
 const BIG_AIR_HEIGHT_M = 5.0;
 const MEGALOOP_MIN_HEIGHT_M = 3.0;
+
+// --- Landing grading -----------------------------------------------------------
+/** Rotation error (deg) below which a landing is graded perfect / clean / sketchy; beyond = crash */
+export const LANDING_PERFECT_DEG = 12;
+export const LANDING_CLEAN_DEG = 28;
+export const LANDING_CRASH_DEG = 55;
+/** Vertical touchdown speed (m/s) limits for perfect / clean / sketchy; beyond crash_flat = crash */
+export const LANDING_PERFECT_VY = 9;
+export const LANDING_CLEAN_VY = 11.5;
+export const LANDING_CRASH_VY = 15;
+/** Heading error against the travel direction tolerated before it counts (twin-tip is symmetric) */
+const SIDEWAYS_DEADZONE_DEG = 20;
+/** Touchdown is "flat" (belly-flop) when the board pitch is within this many radians of level */
+const FLAT_PITCH_RAD = 0.2;
+const RAD_TO_DEG = 180 / Math.PI;
+
+export interface LandingInput {
+  /** Accumulated air roll / pitch (rad); a clean landing is a multiple of 2*PI */
+  airRollRad: number;
+  airPitchRad: number;
+  /** Board heading and horizontal velocity direction (rad) */
+  headingRad: number;
+  travelAngleRad: number;
+  horizontalSpeedMs: number;
+  /** Vertical velocity at touchdown (m/s, negative = falling) */
+  vy: number;
+  /** Board pitch at touchdown (rad) */
+  pitchRad: number;
+  /** Board is detached (thrown) at touchdown */
+  boardOff: boolean;
+}
+
+function angleDistance(a: number, period: number): number {
+  const r = ((a % period) + period) % period;
+  return Math.min(r, period - r);
+}
+
+/**
+ * Grades a touchdown. Backwards / switch landings are fine (twin-tip is symmetric):
+ * the heading is compared modulo 180 deg and only counts beyond a deadzone.
+ */
+export function gradeLanding(input: LandingInput): BoardLanding {
+  const rollErrDeg = angleDistance(input.airRollRad, Math.PI * 2) * RAD_TO_DEG;
+  const pitchErrDeg = angleDistance(input.airPitchRad, Math.PI * 2) * RAD_TO_DEG;
+  const sidewaysDeg =
+    input.horizontalSpeedMs > 2
+      ? angleDistance(input.headingRad - input.travelAngleRad, Math.PI) * RAD_TO_DEG
+      : 0;
+  const sidewaysErrDeg = Math.max(0, sidewaysDeg - SIDEWAYS_DEADZONE_DEG);
+  const rotationErrorDeg = Math.max(rollErrDeg, pitchErrDeg, sidewaysErrDeg);
+  const impactSpeedMs = Math.max(0, -input.vy);
+  const flat = Math.abs(input.pitchRad) < FLAT_PITCH_RAD;
+  const steepNoseDown = input.pitchRad < -0.65 && input.vy < -3.5;
+
+  let crashReason = '';
+  if (input.boardOff) crashReason = 'Landed without board';
+  else if (rollErrDeg >= LANDING_CRASH_DEG && rollErrDeg >= pitchErrDeg) crashReason = 'Landed inverted mid-roll';
+  else if (pitchErrDeg >= LANDING_CRASH_DEG) crashReason = 'Over-rotated jump landing';
+  else if (sidewaysErrDeg >= LANDING_CRASH_DEG) crashReason = 'Landed sideways';
+  else if (steepNoseDown) crashReason = 'Nose-dived on landing';
+  else if (impactSpeedMs >= LANDING_CRASH_VY && flat) crashReason = 'Slammed flat on landing';
+
+  let grade: BoardLanding['grade'];
+  if (crashReason) grade = 'crash';
+  else if (rotationErrorDeg >= LANDING_CLEAN_DEG || impactSpeedMs >= LANDING_CLEAN_VY) grade = 'sketchy';
+  else if (rotationErrorDeg >= LANDING_PERFECT_DEG || impactSpeedMs >= LANDING_PERFECT_VY) grade = 'clean';
+  else grade = 'perfect';
+
+  return { grade, rotationErrorDeg, impactSpeedMs, crashReason };
+}
+
+/** Score multiplier per grade (perfect gives a bonus, sketchy halves, crash scores nothing) */
+export const LANDING_POINT_MULTIPLIER: Record<BoardLanding['grade'], number> = {
+  perfect: 1.5,
+  clean: 1,
+  sketchy: 0.5,
+  crash: 0,
+};
 
 interface TrickComponent {
   type: TrickType;

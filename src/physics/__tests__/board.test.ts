@@ -628,4 +628,47 @@ describe('board hydrodynamics, wave riding, jumping, and crashes', () => {
       expect(rider.airRollRateRadS).toBeGreaterThan(AIR_ROLL_MAX_RATE * 0.4);
     });
   });
+
+  describe('touchdown in stepBoard', () => {
+    function touchdown(airRollRad: number, vy = -5) {
+      const board = {
+        ...createInitialBoardState(spot),
+        position: { x: 0, y: 0.1, z: spot.shoreZ + 85 },
+        velocity: { x: 8, y: vy, z: 0 },
+        headingRad: 0,
+        isAirborne: true,
+        heightAboveWater: 0.1,
+      };
+      const rider: RiderState = { ...createInitialRiderState(board), posture: 'airborne', airRollRad };
+      return stepBoard(board, rider, makeKite({ x: 0, y: 0, z: 0 }), FLAT_WAVE, createDefaultControlInput('pro'), spot.windDirectionRad, spot, 1 / 60);
+    }
+
+    it('reports a perfect landing and keeps speed', () => {
+      const res = touchdown(0.05);
+      expect(res.crashedNow).toBe(false);
+      expect(res.landing?.grade).toBe('perfect');
+      expect(res.board.isAirborne).toBe(false);
+      expect(res.board.speedMs).toBeGreaterThan(7.5);
+    });
+
+    it('sketchy landings survive but lose speed', () => {
+      const res = touchdown((40 * Math.PI) / 180);
+      expect(res.crashedNow).toBe(false);
+      expect(res.landing?.grade).toBe('sketchy');
+      expect(res.board.speedMs).toBeLessThan(8 * 0.8);
+      expect(res.board.speedMs).toBeGreaterThan(8 * 0.6);
+    });
+
+    it('crashes on a big rotation error with the matching reason', () => {
+      const res = touchdown((90 * Math.PI) / 180);
+      expect(res.crashedNow).toBe(true);
+      expect(res.landing?.grade).toBe('crash');
+      expect(res.crashReason).toBe('Landed inverted mid-roll');
+    });
+
+    it('does not report a landing while still in the air or on the water', () => {
+      const res = stepBoard(createInitialBoardState(spot), createInitialRiderState(createInitialBoardState(spot)), makeKite({ x: 0, y: 0, z: 0 }), FLAT_WAVE, createDefaultControlInput('pro'), spot.windDirectionRad, spot, 1 / 60);
+      expect(res.landing).toBeNull();
+    });
+  });
 });

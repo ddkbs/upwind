@@ -268,6 +268,19 @@ export interface RiderState {
   headPos: Vec3;
 }
 
+export type LandingGrade = 'perfect' | 'clean' | 'sketchy' | 'crash';
+
+/** Raw result of a touchdown, produced by the board step */
+export interface BoardLanding {
+  grade: LandingGrade;
+  /** Worst of roll / pitch / sideways error against a clean landing orientation (deg) */
+  rotationErrorDeg: number;
+  /** Vertical speed at touchdown (m/s, positive) */
+  impactSpeedMs: number;
+  /** Why it was a crash (empty otherwise) */
+  crashReason: string;
+}
+
 export interface TrickCallout {
   type: TrickType;
   label: string;

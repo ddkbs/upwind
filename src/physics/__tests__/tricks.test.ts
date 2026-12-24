@@ -2,7 +2,17 @@ import { describe, expect, it } from 'vitest';
 import type { BoardState, GrabType, KiteState, RiderState } from '../../types';
 import { SPOT_PRESETS } from '../../spots/presets';
 import { createInitialBoardState, createInitialRiderState } from '../board';
-import { evaluateTricks, type TrickTrackingState } from '../tricks';
+import {
+  LANDING_CLEAN_DEG,
+  LANDING_CRASH_DEG,
+  LANDING_CRASH_VY,
+  LANDING_PERFECT_DEG,
+  LANDING_POINT_MULTIPLIER,
+  evaluateTricks,
+  gradeLanding,
+  type LandingInput,
+  type TrickTrackingState,
+} from '../tricks';
 
 function makeKite(overrides: Partial<KiteState> = {}): KiteState {
   return {
@@ -224,5 +234,72 @@ describe('trick detection and scoring', () => {
     expect(res.completedTrick).not.toBeNull();
     expect(res.completedTrick?.type).toBe('wave-slash');
     expect(res.completedTrick?.label).toBe('WAVE SLASH');
+  });
+});
+
+describe('landing grading', () => {
+  const deg = (d: number) => (d * Math.PI) / 180;
+  const base: LandingInput = {
+    airRollRad: 0,
+    airPitchRad: 0,
+    headingRad: 0,
+    travelAngleRad: 0,
+    horizontalSpeedMs: 9,
+    vy: -5,
+    pitchRad: 0.1,
+    boardOff: false,
+  };
+
+  it('grades a dead-on landing perfect', () => {
+    const r = gradeLanding(base);
+    expect(r.grade).toBe('perfect');
+    expect(r.rotationErrorDeg).toBeCloseTo(0, 6);
+  });
+
+  it('treats full turns as zero error (360 / 720 rolls, double saltos)', () => {
+    expect(gradeLanding({ ...base, airRollRad: Math.PI * 4 + deg(5), airPitchRad: -Math.PI * 2 }).grade).toBe('perfect');
+  });
+
+  it('steps through perfect -> clean -> sketchy -> crash on rotation error thresholds', () => {
+    const at = (d: number) => gradeLanding({ ...base, airRollRad: deg(d) }).grade;
+    expect(at(LANDING_PERFECT_DEG - 1)).toBe('perfect');
+    expect(at(LANDING_PERFECT_DEG + 1)).toBe('clean');
+    expect(at(LANDING_CLEAN_DEG - 1)).toBe('clean');
+    expect(at(LANDING_CLEAN_DEG + 1)).toBe('sketchy');
+    expect(at(LANDING_CRASH_DEG - 1)).toBe('sketchy');
+    expect(at(LANDING_CRASH_DEG + 1)).toBe('crash');
+    // negative rotation is symmetric
+    expect(gradeLanding({ ...base, airPitchRad: -deg(LANDING_CRASH_DEG + 1) }).grade).toBe('crash');
+  });
+
+  it('does not penalize switch (backwards) landings on a symmetric twin-tip', () => {
+    const r = gradeLanding({ ...base, headingRad: Math.PI, travelAngleRad: 0 });
+    expect(r.grade).toBe('perfect');
+    const sideways = gradeLanding({ ...base, headingRad: Math.PI / 2, travelAngleRad: 0 });
+    expect(sideways.grade).toBe('crash');
+    expect(sideways.crashReason).toBe('Landed sideways');
+  });
+
+  it('grades hard touchdowns by vertical speed and crashes only on a flat slam', () => {
+    expect(gradeLanding({ ...base, vy: -10 }).grade).toBe('clean');
+    expect(gradeLanding({ ...base, vy: -12.5 }).grade).toBe('sketchy');
+    const slam = gradeLanding({ ...base, vy: -(LANDING_CRASH_VY + 1), pitchRad: 0 });
+    expect(slam.grade).toBe('crash');
+    expect(slam.crashReason).toBe('Slammed flat on landing');
+    // same speed but board angled into the water is survivable (sketchy)
+    expect(gradeLanding({ ...base, vy: -(LANDING_CRASH_VY + 1), pitchRad: 0.45 }).grade).toBe('sketchy');
+  });
+
+  it('crashes when the board is still detached', () => {
+    const r = gradeLanding({ ...base, boardOff: true });
+    expect(r.grade).toBe('crash');
+    expect(r.crashReason).toBe('Landed without board');
+  });
+
+  it('scales trick points: perfect bonus, sketchy halved, crash none', () => {
+    expect(LANDING_POINT_MULTIPLIER.perfect).toBeGreaterThan(1);
+    expect(LANDING_POINT_MULTIPLIER.clean).toBe(1);
+    expect(LANDING_POINT_MULTIPLIER.sketchy).toBe(0.5);
+    expect(LANDING_POINT_MULTIPLIER.crash).toBe(0);
   });
 });
