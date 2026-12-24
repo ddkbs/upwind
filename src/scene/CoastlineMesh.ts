@@ -244,26 +244,62 @@ export class CoastlineMesh {
     radiusZ: number,
     colorHex: string
   ): void {
-    const geo = this.trackGeometry(new THREE.IcosahedronGeometry(1, 3));
+    const geo = this.trackGeometry(new THREE.IcosahedronGeometry(1, 4));
     const pos = geo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
       let x = pos.getX(i);
       let y = pos.getY(i);
       let z = pos.getZ(i);
-      const n = fbm2D(x * 2.2 + cx * 0.01, z * 2.2 + cz * 0.01, 3);
-      const ridge = 0.65 + n * 0.65;
+      const n = fbm2D(x * 2.2 + cx * 0.01, z * 2.2 + cz * 0.01, 4);
+      const strata = Math.sin(y * 12.0 + n * 3.5) * 0.04;
+      const ridge = 0.68 + n * 0.62 + strata;
       y = Math.max(-0.22, y) * heightY * ridge;
-      x *= radiusX * (0.85 + n * 0.3);
-      z *= radiusZ * (0.85 + n * 0.3);
+      x *= radiusX * (0.86 + n * 0.28);
+      z *= radiusZ * (0.86 + n * 0.28);
       pos.setXYZ(i, x, y, z);
     }
     geo.computeVertexNormals();
 
+    const norm = geo.attributes.normal as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const colWetBase = new THREE.Color('#272d34');
+    const colRockBase = new THREE.Color(colorHex);
+    const colWarmRock = new THREE.Color('#6a6258');
+    const colHeathTop = new THREE.Color('#546447');
+    const colMarineHaze = new THREE.Color('#869fb2');
+    const tmp = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const ly = pos.getY(i);
+      const lz = pos.getZ(i);
+      const ny = norm.getY(i);
+      const worldY = ly - 2.5;
+      const rockNoise = fbm2D(lx * 0.024 + cx * 0.01, lz * 0.024 + cz * 0.01, 3);
+      const strataBand = 0.5 + 0.5 * Math.sin(worldY * 0.52 + rockNoise * 2.8);
+
+      if (worldY < 2.2) {
+        tmp.copy(colWetBase).lerp(colRockBase, smoothstep(-0.6, 2.2, worldY));
+      } else {
+        tmp.copy(colRockBase).lerp(colWarmRock, strataBand * 0.36);
+        const flatTop = smoothstep(0.55, 0.86, ny) * smoothstep(heightY * 0.32, heightY * 0.68, worldY);
+        tmp.lerp(colHeathTop, flatTop * (0.45 + 0.35 * rockNoise));
+      }
+      // Subtle marine distance haze so offshore headlands sit naturally in the atmosphere
+      tmp.lerp(colMarineHaze, 0.16);
+
+      colors[i * 3] = tmp.r;
+      colors[i * 3 + 1] = tmp.g;
+      colors[i * 3 + 2] = tmp.b;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
     const mat = this.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: colorHex,
-        roughness: 0.94,
-        metalness: 0.04,
+        vertexColors: true,
+        roughness: 0.93,
+        metalness: 0.03,
       })
     );
     const mesh = new THREE.Mesh(geo, mat);
@@ -297,6 +333,8 @@ export class CoastlineMesh {
     const colMossTop = new THREE.Color('#3b4c32');
     const tmpCol = new THREE.Color();
 
+    const inlandArr = new Float32Array(pos.count);
+
     for (let i = 0; i < pos.count; i++) {
       const lx = pos.getX(i);
       const lz = pos.getZ(i);
@@ -308,6 +346,7 @@ export class CoastlineMesh {
         Math.cos(lx * 0.027 + 1.1) * 3.8 +
         (fbm2D(lx * 0.02, 2.3, 3) - 0.5) * 9.0;
       const inland = shoreZ + coastIndent - wz;
+      inlandArr[i] = inland;
 
       let y: number;
       if (inland <= 0) {
@@ -325,19 +364,33 @@ export class CoastlineMesh {
       }
 
       pos.setXYZ(i, lx, y, wz);
+    }
 
-      // Stratified volcanic rock shading
-      if (y < 2.6) {
-        tmpCol.copy(colWetBasalt).lerp(colDarkBasalt, smoothstep(-0.5, 2.6, y));
+    // Compute smooth vertex normals first for slope-aware basalt & coastal moss shading
+    geo.computeVertexNormals();
+    const norm = geo.attributes.normal as THREE.BufferAttribute;
+
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const y = pos.getY(i);
+      const wz = pos.getZ(i);
+      const ny = norm.getY(i);
+      const inland = inlandArr[i] ?? 0;
+
+      // Stratified volcanic rock shading with slope-driven moss ledges
+      if (y < 2.8) {
+        tmpCol.copy(colWetBasalt).lerp(colDarkBasalt, smoothstep(-0.5, 2.8, y));
       } else {
         const strataWave = 0.5 + 0.5 * Math.sin(y * 0.95 + fbm2D(lx * 0.03, wz * 0.03, 2) * 3.0);
-        tmpCol.copy(colDarkBasalt).lerp(colStrataLight, strataWave * 0.55);
-        const warmBand = smoothstep(0.55, 0.85, fbm2D(lx * 0.018 + 7.1, y * 0.09, 2));
-        tmpCol.lerp(colWarmStrata, warmBand * 0.35);
+        const steepFace = 1.0 - smoothstep(0.45, 0.84, ny);
+        tmpCol.copy(colDarkBasalt).lerp(colStrataLight, strataWave * (0.42 + 0.24 * (1.0 - steepFace)));
+        const warmBand = smoothstep(0.52, 0.84, fbm2D(lx * 0.018 + 7.1, y * 0.09, 2));
+        tmpCol.lerp(colWarmStrata, warmBand * (0.25 + 0.22 * steepFace));
 
-        // Windswept coastal moss on high cliff plateaus
-        const topMoss = smoothstep(26, 38, y) * smoothstep(28, 52, inland);
-        tmpCol.lerp(colMossTop, topMoss * 0.62);
+        // Windswept coastal moss clinging to flatter cliff ledges & high plateaus
+        const ledgeFlat = smoothstep(0.58, 0.88, ny);
+        const topMoss = ledgeFlat * smoothstep(14, 34, y) * smoothstep(18, 46, inland);
+        tmpCol.lerp(colMossTop, topMoss * 0.72);
       }
 
       colors[i * 3] = tmpCol.r;
@@ -346,14 +399,12 @@ export class CoastlineMesh {
     }
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
 
     const cliffMat = this.trackMaterial(
       new THREE.MeshStandardMaterial({
         vertexColors: true,
-        roughness: 0.9,
-        metalness: 0.08,
-        flatShading: true,
+        roughness: 0.89,
+        metalness: 0.06,
       })
     );
 
@@ -384,13 +435,14 @@ export class CoastlineMesh {
   }
 
   private createSeaStack(rx: number, ry: number, rz: number, seed: number): THREE.Mesh {
-    const geo = this.trackGeometry(new THREE.DodecahedronGeometry(1, 2));
+    const geo = this.trackGeometry(new THREE.IcosahedronGeometry(1, 3));
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
 
-    const colWet = new THREE.Color('#13171b');
-    const colRock = new THREE.Color('#32373e');
-    const colTop = new THREE.Color('#51565c');
+    const colWet = new THREE.Color('#12161b');
+    const colRock = new THREE.Color('#2d323a');
+    const colTop = new THREE.Color('#535961');
+    const colLichen = new THREE.Color('#47573d');
     const tmp = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
@@ -398,23 +450,33 @@ export class CoastlineMesh {
       let y = pos.getY(i);
       let z = pos.getZ(i);
 
-      // Taper slightly upward into a volcanic spire/stack
+      // Taper slightly upward into a sculpted volcanic sea stack
       const heightT = THREE.MathUtils.clamp((y + 1) * 0.5, 0, 1);
-      const taper = 1.15 - heightT * 0.45;
-      const n = fbm2D(x * 2.1 + seed, z * 2.1 + y * 1.4, 3);
-      const crag = 0.72 + n * 0.56;
+      const taper = 1.14 - heightT * 0.44;
+      const n = fbm2D(x * 2.2 + seed, z * 2.2 + y * 1.4, 4);
+      const strata = Math.sin(heightT * 14.0 + n * 2.5) * 0.045;
+      const crag = 0.74 + n * 0.52 + strata;
 
       x = x * rx * taper * crag;
       z = z * rz * taper * crag;
-      y = (heightT * ry) * (0.85 + n * 0.3);
+      y = heightT * ry * (0.86 + n * 0.28);
       pos.setXYZ(i, x, y, z);
+    }
 
-      // Wet dark basalt near waterline (world y = y - 1.8)
+    geo.computeVertexNormals();
+    const norm = geo.attributes.normal as THREE.BufferAttribute;
+
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const ny = norm.getY(i);
       const worldY = y - 1.8;
-      if (worldY < 2.4) {
-        tmp.copy(colWet).lerp(colRock, smoothstep(0.0, 2.4, worldY));
+
+      if (worldY < 2.5) {
+        tmp.copy(colWet).lerp(colRock, smoothstep(0.0, 2.5, worldY));
       } else {
-        tmp.copy(colRock).lerp(colTop, smoothstep(2.4, ry * 0.85, worldY) * 0.7);
+        tmp.copy(colRock).lerp(colTop, smoothstep(2.5, ry * 0.85, worldY) * 0.68);
+        const capMoss = smoothstep(0.62, 0.9, ny) * smoothstep(ry * 0.45, ry * 0.85, worldY);
+        tmp.lerp(colLichen, capMoss * 0.48);
       }
       colors[i * 3] = tmp.r;
       colors[i * 3 + 1] = tmp.g;
@@ -422,14 +484,12 @@ export class CoastlineMesh {
     }
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
 
     const mat = this.trackMaterial(
       new THREE.MeshStandardMaterial({
         vertexColors: true,
         roughness: 0.86,
-        metalness: 0.08,
-        flatShading: true,
+        metalness: 0.06,
       })
     );
 
