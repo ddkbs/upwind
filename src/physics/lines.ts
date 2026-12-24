@@ -14,7 +14,8 @@ import {
 
 const BAR_WIDTH_M = 0.52;
 const MAX_BAR_TILT_RAD = 0.42;
-const HIGH_Y_SPLIT_RATIO = 0.45;
+/** Height of the front-line Y join above the bar, metres (keep in sync with KiteMesh) */
+const Y_SPLIT_HEIGHT_M = 1.8;
 const LINE_POINTS = 10;
 
 function buildCatenaryCurve(
@@ -76,15 +77,11 @@ export function solveLineSet(
   const tensionN = Math.max(0, kite.lineTensionN);
   const slackFactor = clamp(1 - tensionN / 1200, 0, 1);
 
-  // Classic Core Sensor bar high-Y split at ~45% up from bar toward kite
-  const rawYSplit = lerpVec3(barCenter, kite.position, HIGH_Y_SPLIT_RATIO);
-  const totalDist = length(toKite);
-  const ySplitSag =
-    totalDist *
-    (0.008 + 0.095 * slackFactor * slackFactor) *
-    4 *
-    HIGH_Y_SPLIT_RATIO *
-    (1 - HIGH_Y_SPLIT_RATIO);
+  // Core Sensor pigtail: the front lines join the short centre/depower line ~1.8 m above the
+  // bar (matches KiteMesh Y_SPLIT_HEIGHT_M), along the tether toward the kite.
+  const ySplitLen = Math.min(Y_SPLIT_HEIGHT_M, length(toKite));
+  const rawYSplit = addScaled(barCenter, tetherDir, ySplitLen);
+  const ySplitSag = ySplitLen * (0.008 + 0.095 * slackFactor * slackFactor);
   const ySplit: Vec3 = {
     x: rawYSplit.x,
     y: rawYSplit.y - ySplitSag,

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createInitialKiteState } from '../kite';
 import { CORE_XR_10M } from '../kiteSpec';
 import { solveLineSet } from '../lines';
-import { length, lerpVec3, sub, v3 } from '../vec3';
+import { addScaled, length, scale, sub, v3 } from '../vec3';
 
 describe('4-line high-Y catenary solver', () => {
   const harnessPos = v3(0, 1.1, 0);
@@ -30,10 +30,12 @@ describe('4-line high-Y catenary solver', () => {
     expect(lines.rearLeft[0]).toEqual(lines.barLeft);
     expect(lines.rearRight[0]).toEqual(lines.barRight);
 
-    // High-Y split is at ~45% from barCenter toward kite.position (in XZ)
-    const expectedSplit = lerpVec3(barCenter, kite.position, 0.45);
+    // High-Y split sits 1.8 m above the bar along the tether toward the kite
+    const toKite = sub(kite.position, barCenter);
+    const expectedSplit = addScaled(barCenter, scale(toKite, 1 / length(toKite)), 1.8);
     expect(lines.ySplit.x).toBeCloseTo(expectedSplit.x, 3);
     expect(lines.ySplit.z).toBeCloseTo(expectedSplit.z, 3);
+    expect(Math.hypot(lines.ySplit.x - barCenter.x, lines.ySplit.z - barCenter.z, lines.ySplit.y - barCenter.y)).toBeLessThan(1.9);
 
     // Wingtip endpoints are symmetric about kite center and within reasonable kite span
     const flEnd = lines.frontLeft[9]!;
