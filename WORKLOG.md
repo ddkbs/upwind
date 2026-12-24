@@ -1,5 +1,13 @@
 # WORKLOG — UPWIND (Kitesurf Simulator)
 
+## 2026-12-24 (Tricks mit Gewicht & Risiko)
+- **Landing-Grades** (`tricks.ts` `gradeLanding`, `board.ts`): perfect/clean/sketchy/crash aus Rotationsfehler (Roll/Pitch zu 2π, Heading vs. Fahrtrichtung mod 180°, Twin-Tip symmetrisch -> Switch ok) und Aufprall-vy. Grenzen: 12°/28°/55°, vy 9/11,5/15 m/s (Crash bei vy nur bei flachem Aufprall). Sketchy: -30 % Speed, halbe Punkte; perfect x1,5.
+- **Rotation mit Trägheit** (`stepAirRotation`): Winkelgeschwindigkeit baut sich auf (18 rad/s²), rollt nach Loslassen weiter (Dämpfung 2/s ≈ 160° Auslauf), Gegenrichtung bremst (28 rad/s²); kleine Landehilfe nur bei langsamen Spins nahe Vollwinkel. Altes Einrasten auf 2π entfernt.
+- **Pop/Höhe**: eine Formel `computePopVelocity` = Basis 3,6 + Charge 3,8 + Kite-Lift (cap 3,0) + Wellen-Kicker (cap 2,5) = max 12,9 m/s; Kite kann in der Luft max 0,5 g tragen; passiver Kite-Lift gecappt; 0,8 s Landing-Cooldown gegen sofortiges Wiederabheben. Ergebnis: ~8 m bei 20 kt (820 N), max ~15-18 m nur mit viel Wind + Kicker.
+- **Sim-State-Contract** (für HUD): `lastLanding`, `combo`, `totalScore`, `sessionStats`; Punkte = Trickscore x Grade x (1 + 0,1·Combo, max 10).
+- Tests angepasst: Spin-Dauern (Rampe), Jump-Höhen (Pop kleiner), R-mid-throw wartet auf Höhe. **93 Tests** grün.
+- Offen: `kite.pullForce.y` springt in der Luft teils auf >40 kN (Leinen-Spannung beim Absinken) - in kite.ts/lines.ts prüfen; Schwellen (Grades, Combo-Bonus) per Spielgefühl nachziehen.
+
 ## 2026-12-24
 - **Freies 360°-Carven & 180°-Wende / Carving Jibe (`board.ts`, `simulation.ts`, `RiderMesh.ts`)**:
   - `Q` / `E` steuern jetzt direktes, uneingeschränktes 360°-Carven (keine künstliche Tack-Wand mehr).
