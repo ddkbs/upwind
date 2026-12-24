@@ -1,5 +1,17 @@
 # WORKLOG — UPWIND (Kitesurf Simulator)
 
+## 2026-12-24
+- **Freies 360°-Carven & 180°-Wende / Carving Jibe (`board.ts`, `simulation.ts`, `RiderMesh.ts`)**:
+  - `Q` / `E` steuern jetzt direktes, uneingeschränktes 360°-Carven (keine künstliche Tack-Wand mehr).
+  - **`X`** startet eine flüssige 1,35 s 180°-Carving-Jibe (Wende auf den Gegenkurs) inkl. verstärktem Spray, automatischem Stance-Wechsel (`regular` ↔ `goofy`), Dual-Tack-Stabilisierung und automatischem Kite-Cross-Over im Simple-Mode.
+- **King-of-the-Air Big Air, 360°/720°/1080°-Spins & echte Saltos (`board.ts`, `tricks.ts`, `controls.ts`)**:
+  - Stärkerer Pop + Kite-Lift + Wellen-Kicker-Synergie für hohe 8–22 m Boosts mit echter Hangtime.
+  - **`Shift + A/D`**: Schnelle 360° / 720° Double / 1080° Triple Front-/Back-Rolls.
+  - **`Shift + W/S`**: Echte Kopf-über-Kopf Frontflip-/Backflip-Saltos & Double Saltos (inkl. kompaktem 3D-Salto-Tuck).
+- **Board-Off / Board-Throw & Catch (`T` / `B`)**:
+  - Abgekoppelte 3D-Board-Physik & -Animation (`twinTipGroup` löst sich von den Füßen, fliegt in einer 1,15 s Parabel mit 720°-Spin vor dem Kiter, freie Bein-Kick-Pose + Greif-Arm-IK beim Abwurf & Fangen). Landen ohne gefangenes Board führt realistisch zum Wipeout (`Landed without board`).
+- **Verifikation**: `npm run build` + **51/51 Vitest-Tests** grün, Clay-HUD-Controls & `README.md` aktualisiert.
+
 ## 2026-12-23
 - **Projektstart & Architektur-Entscheidung**: Three.js + TypeScript + Vite + Vitest + Custom GLSL Ocean Shader statt Unreal Engine 5 gewählt (UE5 nicht installiert + binäre `.uasset`-Dateien blockieren parallele Subagents, atomare Commits und Physik-Unit-Tests).
 - **Physik-Engine (`src/physics/`)**:
