@@ -56,6 +56,8 @@ describe('mapGamepad', () => {
     expect(mapGamepad(pad([], [PAD_BUTTON.RB])).boardThrow).toBe(true);
     expect(mapGamepad(pad([], [PAD_BUTTON.Select])).cycleCamera).toBe(true);
     expect(mapGamepad(pad([], [PAD_BUTTON.Start])).toggleMenu).toBe(true);
+    expect(mapGamepad(pad([], [PAD_BUTTON.R3])).replay).toBe(true);
+    expect(mapGamepad(pad()).replay).toBe(false);
   });
   it('tolerates empty snapshots', () => {
     const i = mapGamepad({ axes: [], buttons: [] });

@@ -23,6 +23,7 @@ export class InputManager {
   private readonly keyboard: KeyboardController;
   private readonly gamepad: GamepadController;
   private readonly options: InputManagerOptions;
+  private replayActive = false;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
 
   constructor(initialMode: ControlMode = 'simple', options: InputManagerOptions = {}) {
@@ -51,6 +52,14 @@ export class InputManager {
     this.keyboard.setPaused(paused);
   }
 
+  /**
+   * While a replay plays the sim is paused, but the pad keeps being polled so
+   * B / right-stick click can leave it. Everything else stays neutral.
+   */
+  public setReplayActive(active: boolean): void {
+    this.replayActive = active;
+  }
+
   public isPaused(): boolean {
     return this.keyboard.isPaused();
   }
@@ -69,14 +78,20 @@ export class InputManager {
 
   public update(dt: number, ctx: InputContext = { airborne: false }): ControlInput {
     const paused = this.keyboard.isPaused();
-    const pad = paused ? neutralPadFrame() : this.gamepad.poll();
-    if (paused) this.gamepad.reset();
+    const listening = !paused || this.replayActive;
+    const pad = listening ? this.gamepad.poll() : neutralPadFrame();
+    if (!listening) this.gamepad.reset();
 
     this.keyboard.setExternalSheetRate(pad.intent.sheetRate);
     const kb = this.keyboard.update(dt, ctx.airborne);
 
-    if (pad.cycleCameraPressed) this.emit('cycleCamera');
-    if (pad.toggleMenuPressed) this.emit('toggleMenu');
+    if (pad.cycleCameraPressed && !this.replayActive) this.emit('cycleCamera');
+    if (pad.toggleMenuPressed && !this.replayActive) this.emit('toggleMenu');
+    if (this.replayActive) {
+      if (pad.jibePressed || pad.replayPressed) this.emit('exitReplay');
+      return kb;
+    }
+    if (pad.replayPressed) this.emit('watchReplay');
     if (!pad.connected) return kb;
 
     const i = pad.intent;
@@ -122,6 +137,8 @@ export class InputManager {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if ((KEY_BINDINGS.cycleCamera as readonly string[]).includes(e.code)) {
       this.emit('cycleCamera');
+    } else if ((KEY_BINDINGS.watchReplay as readonly string[]).includes(e.code)) {
+      this.emit('watchReplay');
     }
   }
 }

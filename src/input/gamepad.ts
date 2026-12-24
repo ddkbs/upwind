@@ -10,6 +10,7 @@ export interface PadFrame {
   jumpReleased: boolean;
   cycleCameraPressed: boolean;
   toggleMenuPressed: boolean;
+  replayPressed: boolean;
 }
 
 const NEUTRAL: PadSnapshot = { axes: [], buttons: [] };
@@ -24,6 +25,7 @@ export function neutralPadFrame(): PadFrame {
     jumpReleased: false,
     cycleCameraPressed: false,
     toggleMenuPressed: false,
+    replayPressed: false,
   };
 }
 
@@ -89,6 +91,7 @@ export class GamepadController {
       jumpReleased: !intent.jumpHeld && was.jumpHeld,
       cycleCameraPressed: intent.cycleCamera && !was.cycleCamera,
       toggleMenuPressed: intent.toggleMenu && !was.toggleMenu,
+      replayPressed: intent.replay && !was.replay,
     };
   }
 

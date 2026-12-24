@@ -2,7 +2,7 @@ import type { ControlInput, ControlMode, GrabType } from '../types';
 import { clamp } from '../physics/vec3';
 
 /** Discrete, edge-triggered actions that are not part of ControlInput. */
-export type InputAction = 'cycleCamera' | 'toggleMenu';
+export type InputAction = 'cycleCamera' | 'toggleMenu' | 'watchReplay' | 'exitReplay';
 
 /** Keyboard codes for one-shot / global actions (single source of truth). */
 export const KEY_BINDINGS = {
@@ -21,6 +21,7 @@ export const KEY_BINDINGS = {
   boardThrow: ['KeyT', 'KeyB'],
   jibe: ['KeyX'],
   cycleCamera: ['KeyC'],
+  watchReplay: ['KeyV'],
 } as const;
 
 /** Standard-mapping gamepad button indices (Xbox / PS / 8BitDo in XInput mode). */
@@ -35,6 +36,8 @@ export const PAD_BUTTON = {
   RT: 7,
   Select: 8,
   Start: 9,
+  L3: 10,
+  R3: 11,
 } as const;
 
 export const STICK_DEADZONE = 0.15;
@@ -89,6 +92,8 @@ export interface PadIntent {
   relaunch: boolean;
   cycleCamera: boolean;
   toggleMenu: boolean;
+  /** Right stick click: watch the best jump (B exits it) */
+  replay: boolean;
 }
 
 function btn(p: PadSnapshot, i: number): { pressed: boolean; value: number } {
@@ -125,6 +130,7 @@ export function mapGamepad(p: PadSnapshot): PadIntent {
     relaunch: false,
     cycleCamera: btn(p, PAD_BUTTON.Select).pressed,
     toggleMenu: btn(p, PAD_BUTTON.Start).pressed,
+    replay: btn(p, PAD_BUTTON.R3).pressed,
   };
 }
 
