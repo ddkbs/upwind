@@ -328,10 +328,12 @@ export interface ControlInput {
   jumpHeld: boolean;
   /** One-shot release/trigger to pop */
   jumpTriggered: boolean;
-  /** Hold Shift while airborne to initiate front/back rolls & saltos */
+  /** True while the rider is giving air-rotation input (Shift alias, airborne keys, right stick). Informational. */
   rollModifier: boolean;
-  /** Pitch salto input while Shift is held airborne (-1 = backflip, +1 = frontflip) */
-  pitchFlip: number;
+  /** Air spin intent, independent of kite steer (-1 = left, +1 = right) */
+  spin: number;
+  /** Air flip/salto intent (-1 = backflip, +1 = frontflip) */
+  flip: number;
   /** Requested board grab while airborne */
   grab: GrabType;
   /** One-shot trigger to throw & catch the board while airborne (T key) */

@@ -128,48 +128,50 @@ export function mapGamepad(p: PadSnapshot): PadIntent {
   };
 }
 
-/** Rotation input resolved for the sim (it reads spin from steer + rollModifier). */
+/** Air rotation intent resolved for the sim. Never touches kite steer. */
 export interface AirRotation {
   rollModifier: boolean;
-  steer: number;
-  pitchFlip: number;
+  spin: number;
+  flip: number;
 }
 
 const ROT_THRESHOLD = 0.08;
 
 /**
  * Keyboard: while airborne, A/D and W/S always mean spin/flip (Shift is an alias
- * that also works on the ground, as before). Returns flags for the sheet logic.
+ * that also works on the ground). Kite steer is not fed while rotating.
  */
 export function resolveKeyboardRotation(
   airborne: boolean,
   shiftHeld: boolean,
   sheetIn: boolean,
   sheetOut: boolean,
-): { rollModifier: boolean; pitchFlip: number; sheetDelta: number } {
+  left = false,
+  right = false,
+): { rollModifier: boolean; spin: number; flip: number; sheetDelta: number } {
   const rollModifier = shiftHeld || airborne;
   const axis = (sheetIn ? 1 : 0) - (sheetOut ? 1 : 0);
   return {
     rollModifier,
-    pitchFlip: rollModifier ? axis : 0,
+    spin: rollModifier ? (right ? 1 : 0) - (left ? 1 : 0) : 0,
+    flip: rollModifier ? axis : 0,
     sheetDelta: rollModifier ? 0 : axis,
   };
 }
 
 /**
  * Gamepad: airborne + right stick deflected => rotation (X = spin, Y = flip).
- * The sim derives spin from `steer`, so the right stick temporarily drives it.
+ * The left stick keeps steering the kite independently.
  */
 export function resolvePadRotation(
   airborne: boolean,
-  padSteer: number,
   rightX: number,
   rightY: number,
 ): AirRotation {
   if (airborne && (Math.abs(rightX) > ROT_THRESHOLD || Math.abs(rightY) > ROT_THRESHOLD)) {
-    return { rollModifier: true, steer: rightX !== 0 ? rightX : padSteer, pitchFlip: rightY };
+    return { rollModifier: true, spin: rightX, flip: rightY };
   }
-  return { rollModifier: false, steer: padSteer, pitchFlip: 0 };
+  return { rollModifier: false, spin: 0, flip: 0 };
 }
 
 export function stepSheet(target: number, rate: number, dt: number): number {

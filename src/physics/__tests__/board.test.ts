@@ -237,7 +237,7 @@ describe('board hydrodynamics, wave riding, jumping, and crashes', () => {
       const airInput = {
         ...baseInput,
         rollModifier: i < 20,
-        steer: i < 20 ? 1 : 0,
+        spin: i < 20 ? 1 : 0,
         grab: i >= 20 && i < 50 ? ('tail' as const) : ('none' as const),
       };
       const res = stepBoard(board, rider, floatKite, FLAT_WAVE, airInput, spot.windDirectionRad, spot, 1 / 60);
@@ -408,7 +408,7 @@ describe('board hydrodynamics, wave riding, jumping, and crashes', () => {
     const spinInput = {
       ...createDefaultControlInput('pro'),
       rollModifier: true,
-      steer: -1.0,
+      spin: -1.0,
     };
 
     let maxYaw = 0;
@@ -434,7 +434,7 @@ describe('board hydrodynamics, wave riding, jumping, and crashes', () => {
     const flipInput = {
       ...createDefaultControlInput('pro'),
       rollModifier: true,
-      pitchFlip: -1.0,
+      flip: -1.0,
     };
 
     let maxPitch = 0;
@@ -610,7 +610,7 @@ describe('board hydrodynamics, wave riding, jumping, and crashes', () => {
         heightAboveWater: 14,
       };
       let rider: RiderState = { ...createInitialRiderState(board), posture: 'airborne' };
-      const spin = { ...createDefaultControlInput('pro'), rollModifier: true, steer: 1 };
+      const spin = { ...createDefaultControlInput('pro'), rollModifier: true, spin: 1 };
       for (let i = 0; i < 30; i++) {
         const res = stepBoard(board, rider, kite, FLAT_WAVE, spin, spot.windDirectionRad, spot, DT);
         board = res.board;

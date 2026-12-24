@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PAD_BUTTON,
   applyDeadzone,
@@ -67,21 +67,63 @@ describe('mapGamepad', () => {
 describe('airborne rotation remap', () => {
   it('keyboard: W/S become flips when airborne without Shift', () => {
     const r = resolveKeyboardRotation(true, false, true, false);
-    expect(r).toEqual({ rollModifier: true, pitchFlip: 1, sheetDelta: 0 });
+    expect(r).toEqual({ rollModifier: true, spin: 0, flip: 1, sheetDelta: 0 });
+  });
+  it('keyboard: A/D become spin when airborne', () => {
+    expect(resolveKeyboardRotation(true, false, false, false, false, true).spin).toBe(1);
+    expect(resolveKeyboardRotation(true, false, false, false, true, false).spin).toBe(-1);
   });
   it('keyboard: grounded W/S still sheet; Shift remains an alias', () => {
-    expect(resolveKeyboardRotation(false, false, true, false)).toEqual({ rollModifier: false, pitchFlip: 0, sheetDelta: 1 });
-    expect(resolveKeyboardRotation(false, true, false, true)).toEqual({ rollModifier: true, pitchFlip: -1, sheetDelta: 0 });
+    expect(resolveKeyboardRotation(false, false, true, false)).toEqual({ rollModifier: false, spin: 0, flip: 0, sheetDelta: 1 });
+    expect(resolveKeyboardRotation(false, true, false, true)).toEqual({ rollModifier: true, spin: 0, flip: -1, sheetDelta: 0 });
+    expect(resolveKeyboardRotation(false, true, false, false, true, false).spin).toBe(-1);
   });
-  it('pad: right stick rotates only in the air', () => {
-    expect(resolvePadRotation(false, 0.2, 0.9, 0).rollModifier).toBe(false);
-    const r = resolvePadRotation(true, 0.2, 0.9, -0.5);
-    expect(r).toEqual({ rollModifier: true, steer: 0.9, pitchFlip: -0.5 });
-    expect(resolvePadRotation(true, 0.2, 0, 0).steer).toBe(0.2);
+  it('pad: right stick rotates only in the air and never carries steer', () => {
+    expect(resolvePadRotation(false, 0.9, 0).rollModifier).toBe(false);
+    const r = resolvePadRotation(true, 0.9, -0.5);
+    expect(r).toEqual({ rollModifier: true, spin: 0.9, flip: -0.5 });
+    expect(resolvePadRotation(true, 0, 0)).toEqual({ rollModifier: false, spin: 0, flip: 0 });
   });
 });
 
 describe('KeyboardController airborne behaviour', () => {
+  // Node test env has no DOM: stand in a tiny window that the controller can subscribe to.
+  type Handler = (e: { code: string; target: null; repeat: boolean; preventDefault: () => void }) => void;
+  let handlers: Record<string, Handler[]>;
+  beforeEach(() => {
+    handlers = {};
+    vi.stubGlobal('window', {
+      addEventListener: (t: string, h: Handler) => (handlers[t] ??= []).push(h),
+      removeEventListener: () => {},
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  function fire(type: string, code: string): void {
+    for (const h of handlers[type] ?? []) h({ code, target: null, repeat: false, preventDefault: () => {} });
+  }
+  const press = (code: string): void => fire('keydown', code);
+  const release = (code: string): void => fire('keyup', code);
+  it('airborne A/D spins without steering the kite', () => {
+    const kc = new KeyboardController('pro');
+    press('KeyD');
+    let out = kc.update(0.016, true);
+    for (let i = 0; i < 30; i++) out = kc.update(0.016, true);
+    expect(out.spin).toBeGreaterThan(0.9);
+    expect(out.steer).toBe(0);
+    release('KeyD');
+    kc.dispose();
+  });
+  it('grounded A/D steers and does not spin', () => {
+    const kc = new KeyboardController('pro');
+    press('KeyD');
+    let out = kc.update(0.016, false);
+    for (let i = 0; i < 30; i++) out = kc.update(0.016, false);
+    expect(out.steer).toBeGreaterThan(0.9);
+    expect(out.spin).toBe(0);
+    release('KeyD');
+    kc.dispose();
+  });
+
   it('sets rollModifier when airborne and external sheet rate moves the bar', () => {
     const kc = new KeyboardController('pro');
     expect(kc.update(0.016, true).rollModifier).toBe(true);

@@ -17,7 +17,8 @@ export function createDefaultControlInput(mode: ControlMode = 'simple'): Control
     jumpHeld: false,
     jumpTriggered: false,
     rollModifier: false,
-    pitchFlip: 0,
+    spin: 0,
+    flip: 0,
     grab: 'none',
     boardThrowTriggered: false,
     jibeTriggered: false,
@@ -34,6 +35,7 @@ export class KeyboardController {
   private readonly keysDown = new Set<string>();
   private mode: ControlMode = 'simple';
   private steer = 0;
+  private spin = 0;
   private sheet = DEFAULT_SHEET;
   private targetSheet = DEFAULT_SHEET;
   private edge = 0;
@@ -118,23 +120,32 @@ export class KeyboardController {
     // Steering: A/ArrowLeft (-1) vs D/ArrowRight (+1)
     const steerLeft = this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft');
     const steerRight = this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight');
-    const targetSteer = (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
-    this.steer = lerp(this.steer, targetSteer, clamp(safeDt * 9, 0, 1));
-    if (Math.abs(this.steer) < 0.005 && targetSteer === 0) {
-      this.steer = 0;
-    }
-
-    // Sheeting: W/ArrowUp sheets in (+), S/ArrowDown sheets out (-).
-    // While airborne (or with Shift held) W/S drive flips and A/D drive spin instead.
     const shiftHeld = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
     const sheetIn = this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp');
     const sheetOut = this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown');
-    const { rollModifier, pitchFlip, sheetDelta } = resolveKeyboardRotation(
+    const rot = resolveKeyboardRotation(
       airborne,
       shiftHeld,
       sheetIn,
       sheetOut,
+      steerLeft,
+      steerRight,
     );
+
+    // While rotating (airborne or Shift), A/D feed spin and the kite is not steered.
+    const targetSteer = rot.rollModifier ? 0 : (steerRight ? 1 : 0) - (steerLeft ? 1 : 0);
+    this.steer = lerp(this.steer, targetSteer, clamp(safeDt * 9, 0, 1));
+    if (Math.abs(this.steer) < 0.005 && targetSteer === 0) {
+      this.steer = 0;
+    }
+    this.spin = lerp(this.spin, rot.spin, clamp(safeDt * 9, 0, 1));
+    if (Math.abs(this.spin) < 0.005 && rot.spin === 0) {
+      this.spin = 0;
+    }
+
+    // Sheeting: W/ArrowUp sheets in (+), S/ArrowDown sheets out (-).
+    // While airborne (or with Shift held) W/S drive flips and A/D drive spin instead.
+    const { rollModifier, flip, sheetDelta } = rot;
     const totalSheet = clamp(sheetDelta + this.externalSheetRate, -1, 1);
     if (totalSheet !== 0) {
       this.targetSheet = clamp(this.targetSheet + totalSheet * 0.78 * safeDt, MIN_SHEET, MAX_SHEET);
@@ -180,7 +191,8 @@ export class KeyboardController {
       jumpHeld,
       jumpTriggered,
       rollModifier,
-      pitchFlip,
+      spin: this.spin,
+      flip,
       grab,
       boardThrowTriggered,
       jibeTriggered,

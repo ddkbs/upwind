@@ -900,9 +900,9 @@ export function stepBoard(
     posY += vy * safeDt;
     posZ = Math.max(spot.shoreZ + SHORE_BUFFER_M, posZ + vz * safeDt);
 
-    // Airborne rotations (Shift + A/D spins, Shift + W/S saltos) with ramp-up and inertia
-    const spinAxis = input.rollModifier ? input.steer : 0;
-    const flipAxis = input.rollModifier ? input.pitchFlip : 0;
+    // Airborne rotations (dedicated spin/flip intents, never kite steer) with ramp-up and inertia
+    const spinAxis = clamp(input.spin, -1, 1);
+    const flipAxis = clamp(input.flip, -1, 1);
     const roll = stepAirRotation(airRollRad, airRollRateRadS, spinAxis, AIR_ROLL_MAX_RATE, safeDt);
     airRollRad = roll.angleRad;
     airRollRateRadS = roll.rateRadS;

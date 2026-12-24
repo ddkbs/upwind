@@ -80,21 +80,22 @@ export class InputManager {
     if (!pad.connected) return kb;
 
     const i = pad.intent;
-    const rot = resolvePadRotation(ctx.airborne, i.steer, i.rightX, i.rightY);
-    const padSteer = rot.steer;
+    const rot = resolvePadRotation(ctx.airborne, i.rightX, i.rightY);
     // Keep whichever steer source is deflected further (keyboard stays usable).
-    const steer = Math.abs(padSteer) > Math.abs(kb.steer) ? padSteer : kb.steer;
+    const steer = Math.abs(i.steer) > Math.abs(kb.steer) ? i.steer : kb.steer;
     const padCarve = ctx.airborne ? 0 : i.rightX;
     const edge = Math.abs(padCarve) > Math.abs(kb.edge) ? padCarve : kb.edge;
     const rollModifier = kb.rollModifier || rot.rollModifier;
-    const pitchFlip = Math.abs(rot.pitchFlip) > Math.abs(kb.pitchFlip) ? rot.pitchFlip : kb.pitchFlip;
+    const spin = Math.abs(rot.spin) > Math.abs(kb.spin) ? rot.spin : kb.spin;
+    const flip = Math.abs(rot.flip) > Math.abs(kb.flip) ? rot.flip : kb.flip;
 
     return {
       ...kb,
       steer,
       edge,
       rollModifier,
-      pitchFlip,
+      spin,
+      flip,
       jumpHeld: kb.jumpHeld || i.jumpHeld,
       jumpTriggered: kb.jumpTriggered || pad.jumpReleased,
       grab: kb.grab !== 'none' ? kb.grab : i.grab,
