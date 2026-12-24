@@ -58,7 +58,7 @@ function buildRows(d: SummaryData): Row[] {
   };
   const s = d.stats;
   return [
-    mk('totalScore', 'Total score', d.totalScore, fmtInt),
+    { ...mk('totalScore', 'Total score', d.totalScore, fmtInt), value: fmtInt(d.totalScore) },
     mk('bestHeightM', 'Best height', s.bestHeightM, fmtM),
     mk('bestAirtimeS', 'Best airtime', s.bestAirtimeS, fmtS),
     mk('bestTrickPoints', 'Best trick', s.bestTrickPoints, fmtInt, s.bestTrickPoints > 0 ? d.bestTrickName : undefined),
