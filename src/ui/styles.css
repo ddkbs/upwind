@@ -1205,6 +1205,7 @@ body,
     transform: none;
   }
 }
+
 /* Challenges: collapsed pill in the top-left cluster, list unfolds below it */
 .hud-challenges {
   position: relative;
@@ -1326,6 +1327,128 @@ body,
   .hud-challenges-marble {
     transition: none;
   }
+}
+
+/* Slow-mo replay: HUD steps back, a small tag + trick name sit at the top */
+body.replay-active .hud-top-left,
+body.replay-active .hud-top-right,
+body.replay-active .hud-radar,
+body.replay-active .hud-feed,
+body.replay-active .hud-banner {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rp {
+  --grade: #38B6FF;
+  --grade-light: #8FD6FF;
+  --grade-shade: #3F6BFF;
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 18px;
+  font-family: var(--clay-font);
+  color: var(--clay-text);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: pointer;
+  visibility: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity var(--clay-duration) var(--clay-ease),
+    visibility 0s linear var(--clay-duration);
+}
+
+.rp.is-open {
+  visibility: visible;
+  pointer-events: auto;
+  opacity: 1;
+  transition: opacity var(--clay-duration) var(--clay-ease);
+}
+
+.rp.grade-perfect { --grade: #5FDDB4; --grade-light: #A4F2D6; --grade-shade: #2FB39A; }
+.rp.grade-sketchy { --grade: #FFCB2B; --grade-light: #FFE38A; --grade-shade: #FF9A2E; }
+.rp.grade-crash { --grade: #FF6A4D; --grade-light: #FF9C84; --grade-shade: #E93A46; }
+
+.rp-tag,
+.rp-trick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 16px 0 12px;
+  background: var(--clay-surface);
+  border-radius: 9999px;
+  box-shadow: var(--clay-shadow);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rp-trick {
+  padding: 0 16px;
+  gap: 10px;
+}
+
+.rp-marble {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 62% 30%, var(--grade-light) 0%, transparent 46%),
+    radial-gradient(circle at 40% 70%, var(--grade) 0%, var(--grade-shade) 100%);
+}
+
+.rp-label {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+
+.rp-dot,
+.rp-grade,
+.rp-hint {
+  color: var(--clay-muted);
+}
+
+.rp-speed {
+  min-width: 28px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.rp-name {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.rp-grade {
+  font-size: 12.5px;
+}
+
+.rp-hint {
+  position: absolute;
+  bottom: 18px;
+  font-size: 12px;
+}
+
+.sum-btn-replay {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  padding: 0 16px 0 14px;
+  background: var(--clay-field);
+  color: var(--clay-text);
+}
+
+.sum-btn-replay:hover {
+  background: var(--clay-selected);
 }
 
 /* Summary block */
