@@ -126,7 +126,23 @@ export interface SpotConfig {
   waves: WaveComponent[];
   /** Optional cliff wind-shadow strength near shore [0, 1] */
   cliffShadow: number;
+  /** Per-spot goals, easiest first (see src/game/challenges.ts) */
+  challenges: ChallengeDef[];
 }
+
+export type ChallengeGrade = 'sketchy' | 'clean' | 'perfect';
+
+/** One goal for a spot. `kind` picks the metric, `target` its threshold. */
+export type ChallengeDef = { id: string; title: string } & (
+  | { kind: 'height'; target: number }
+  | { kind: 'airtime'; target: number }
+  | { kind: 'upwind'; target: number }
+  | { kind: 'distance'; target: number }
+  | { kind: 'score'; target: number }
+  | { kind: 'combo'; target: number }
+  /** Land a trick whose name contains `match` at `minGrade` or better */
+  | { kind: 'trick'; match: string[]; minGrade: ChallengeGrade; target?: number }
+);
 
 export interface KiteModelSpec {
   name: string;

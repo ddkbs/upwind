@@ -44,6 +44,12 @@ export const SPOT_PRESETS: Record<SpotId, SpotConfig> = {
       makeWave(-20, 4.9, 0.055, 0.06, 2.1),
       makeWave(-155, 3.4, 0.035, 0.05, 3.6),
     ],
+    challenges: [
+      { id: 'jump-5', title: 'Jump 5 m', kind: 'height', target: 5 },
+      { id: 'upwind-300', title: 'Ride 300 m upwind', kind: 'upwind', target: 300 },
+      { id: 'land-720', title: 'Land a 720', kind: 'trick', match: ['720', '1080'], minGrade: 'sketchy' },
+      { id: 'combo-3', title: '3x combo, clean or better', kind: 'combo', target: 3 },
+    ],
   },
   'rocky-coast': {
     id: 'rocky-coast',
@@ -68,6 +74,12 @@ export const SPOT_PRESETS: Record<SpotId, SpotConfig> = {
       makeWave(-138, 5.1, 0.065, 0.06, 0.9),
       makeWave(-15, 3.6, 0.04, 0.05, 2.7),
     ],
+    challenges: [
+      { id: 'jump-8', title: 'Jump 8 m', kind: 'height', target: 8 },
+      { id: 'upwind-500', title: 'Ride 500 m upwind', kind: 'upwind', target: 500 },
+      { id: 'perfect-backroll', title: 'Land a perfect backroll', kind: 'trick', match: ['BACK ROLL'], minGrade: 'perfect' },
+      { id: 'combo-4', title: '4x combo, clean or better', kind: 'combo', target: 4 },
+    ],
   },
   'lagoon-reef': {
     id: 'lagoon-reef',
@@ -91,6 +103,12 @@ export const SPOT_PRESETS: Record<SpotId, SpotConfig> = {
       makeWave(-122, 4.9, 0.035, 0.05, 4.4),
       makeWave(-18, 3.5, 0.022, 0.05, 1.3),
       makeWave(-148, 2.6, 0.015, 0.04, 5.0),
+    ],
+    challenges: [
+      { id: 'land-360', title: 'Land a 360', kind: 'trick', match: ['360', '720', '1080'], minGrade: 'sketchy' },
+      { id: 'upwind-400', title: 'Ride 400 m upwind', kind: 'upwind', target: 400 },
+      { id: 'jump-7', title: 'Jump 7 m', kind: 'height', target: 7 },
+      { id: 'perfect-720', title: 'Land a perfect 720', kind: 'trick', match: ['720', '1080'], minGrade: 'perfect' },
     ],
   },
 };
