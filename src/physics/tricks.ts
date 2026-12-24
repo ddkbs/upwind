@@ -12,8 +12,12 @@ export interface TrickTrackingState {
   peakHeightM: number;
   maxRollRad: number;
   maxYawRad: number;
+  maxPitchRad: number;
+  pitchSign: number;
   didKiteLoop: boolean;
   grabsUsed: Set<GrabType>;
+  boardThrows: number;
+  jibeCooldown: number;
   rollSign?: number;
 }
 
@@ -22,7 +26,9 @@ export interface TrickEvaluationResult {
   completedTrick: TrickCallout | null;
 }
 
-const FULL_ROTATION_THRESHOLD_RAD = Math.PI * 1.65;
+const SINGLE_ROTATION_THRESHOLD_RAD = Math.PI * 1.65;
+const DOUBLE_ROTATION_THRESHOLD_RAD = Math.PI * 3.65;
+const TRIPLE_ROTATION_THRESHOLD_RAD = Math.PI * 5.65;
 const JUMP_MIN_HEIGHT_M = 1.5;
 const BIG_AIR_HEIGHT_M = 5.0;
 const MEGALOOP_MIN_HEIGHT_M = 3.0;
@@ -38,9 +44,12 @@ function buildAirborneComponents(
   heightM: number,
   maxRollRad: number,
   maxYawRad: number,
+  maxPitchRad: number,
   didKiteLoop: boolean,
   grabsUsed: ReadonlySet<GrabType>,
+  boardThrows: number,
   rollSign: number,
+  pitchSign: number,
 ): TrickComponent[] {
   const components: TrickComponent[] = [];
 
@@ -80,17 +89,65 @@ function buildAirborneComponents(
     });
   }
 
-  // Front Roll / Back Roll (~360 deg air rotation)
+  // Multi-Spins: 360 / 720 / 1080 Front & Back Rolls
   const peakSpin = Math.max(maxRollRad, maxYawRad);
-  if (peakSpin >= FULL_ROTATION_THRESHOLD_RAD) {
-    const rotations = Math.max(1, Math.round(peakSpin / (Math.PI * 2)));
+  if (peakSpin >= TRIPLE_ROTATION_THRESHOLD_RAD) {
+    components.push({
+      type: 'triple-spin',
+      label: '1080 TRIPLE SPIN',
+      score: 1800,
+      priority: 92,
+    });
+  } else if (peakSpin >= DOUBLE_ROTATION_THRESHOLD_RAD) {
     const isFront = rollSign > 0;
-    const baseLabel = isFront ? 'FRONT ROLL' : 'BACK ROLL';
+    components.push({
+      type: isFront ? 'double-front-roll' : 'double-back-roll',
+      label: isFront ? '720 DOUBLE FRONT ROLL' : '720 DOUBLE BACK ROLL',
+      score: 1150,
+      priority: 82,
+    });
+  } else if (peakSpin >= SINGLE_ROTATION_THRESHOLD_RAD) {
+    const isFront = rollSign > 0;
     components.push({
       type: isFront ? 'front-roll' : 'back-roll',
-      label: rotations > 1 ? `${rotations}X ${baseLabel}` : baseLabel,
-      score: 500 * rotations,
+      label: isFront ? '360 FRONT ROLL' : '360 BACK ROLL',
+      score: 520,
       priority: 65,
+    });
+  }
+
+  // Inverted Saltos: Backflip / Frontflip / Double Salto
+  if (maxPitchRad >= DOUBLE_ROTATION_THRESHOLD_RAD) {
+    components.push({
+      type: 'double-flip',
+      label: 'DOUBLE SALTO',
+      score: 1500,
+      priority: 90,
+    });
+  } else if (maxPitchRad >= SINGLE_ROTATION_THRESHOLD_RAD) {
+    const isFrontFlip = pitchSign > 0;
+    components.push({
+      type: isFrontFlip ? 'frontflip' : 'backflip',
+      label: isFrontFlip ? 'FRONTFLIP' : 'BACKFLIP',
+      score: 850,
+      priority: 80,
+    });
+  }
+
+  // Detached Board Throw & Catch
+  if (boardThrows >= 2) {
+    components.push({
+      type: 'board-throw',
+      label: 'DOUBLE BOARD THROW',
+      score: 1400,
+      priority: 78,
+    });
+  } else if (boardThrows >= 1) {
+    components.push({
+      type: 'board-throw',
+      label: 'BOARD THROW',
+      score: 750,
+      priority: 70,
     });
   }
 
@@ -161,12 +218,15 @@ export function evaluateTricks(
   kite: KiteState,
   landedCleanly: boolean,
   dt: number,
+  completedJibe = false,
 ): TrickEvaluationResult {
   // Currently airborne: show live active trick preview
   if (board.isAirborne) {
     const liveHeight = Math.max(prevState.peakHeightM, board.heightAboveWater);
     const liveRoll = Math.max(prevState.maxRollRad, Math.abs(rider.airRollRad));
     const liveYaw = Math.max(prevState.maxYawRad, Math.abs(rider.airYawRad));
+    const livePitch = Math.max(prevState.maxPitchRad, Math.abs(rider.airPitchRad));
+    const liveBoardThrows = Math.max(prevState.boardThrows, rider.boardOff.throwsCompleted);
     const liveLoop =
       prevState.didKiteLoop ||
       kite.isLooping ||
@@ -177,13 +237,25 @@ export function evaluateTricks(
       liveGrabs.add(rider.grab);
     }
 
+    const effectiveRollSign =
+      Math.abs(rider.airRollRad) > 0.15
+        ? Math.sign(rider.airRollRad)
+        : (prevState.rollSign ?? 0);
+    const effectivePitchSign =
+      Math.abs(rider.airPitchRad) > 0.15
+        ? Math.sign(rider.airPitchRad)
+        : prevState.pitchSign;
+
     const components = buildAirborneComponents(
       liveHeight,
       liveRoll,
       liveYaw,
+      livePitch,
       liveLoop,
       liveGrabs,
-      rider.airRollRad,
+      liveBoardThrows,
+      effectiveRollSign,
+      effectivePitchSign,
     );
 
     return {
@@ -202,18 +274,41 @@ export function evaluateTricks(
       prevState.rollSign !== undefined && prevState.rollSign !== 0
         ? prevState.rollSign
         : rider.airRollRad;
+    const effectivePitchSign =
+      prevState.pitchSign !== 0 ? prevState.pitchSign : rider.airPitchRad;
+
     const components = buildAirborneComponents(
       prevState.peakHeightM,
       prevState.maxRollRad,
       prevState.maxYawRad,
+      prevState.maxPitchRad,
       prevState.didKiteLoop,
       prevState.grabsUsed,
+      prevState.boardThrows,
       effectiveRollSign,
+      effectivePitchSign,
     );
 
     return {
       activeTrick: null,
       completedTrick: assembleCallout(components, prevState.peakHeightM, 3.0),
+    };
+  }
+
+  // On water: detect completed 180-degree Carving Jibe
+  if (completedJibe && rider.posture !== 'crashing' && prevState.jibeCooldown <= 0) {
+    const score = Math.round(320 + board.speedMs * 20);
+    const jibe: TrickCallout = {
+      type: 'carving-jibe',
+      label: 'CARVING JIBE',
+      heightM: 0,
+      score,
+      combo: 1,
+      timeRemaining: 2.4,
+    };
+    return {
+      activeTrick: jibe,
+      completedTrick: jibe,
     };
   }
 

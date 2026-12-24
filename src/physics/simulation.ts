@@ -28,14 +28,18 @@ export interface SimulationCallbacks {
   onCrash?: (reason: string) => void;
 }
 
-function makeTrickTracker(): TrickTrackingState {
+function makeTrickTracker(jibeCooldown = 0): TrickTrackingState {
   return {
     wasAirborne: false,
     peakHeightM: 0,
     maxRollRad: 0,
     maxYawRad: 0,
+    maxPitchRad: 0,
+    pitchSign: 0,
     didKiteLoop: false,
     grabsUsed: new Set(),
+    boardThrows: 0,
+    jibeCooldown,
     rollSign: 0,
   };
 }
@@ -120,16 +124,21 @@ export class KitesurfSimulation {
       z: Math.sin(prevState.windDirectionRad),
     };
     const cw: Vec3 = { x: -dw.z, y: 0, z: dw.x };
+    // During an active 180-deg jibe, aim the kite toward the target tack so it arcs across 12 o'clock
+    const refHeading =
+      prevState.board.jibeTimer > 0
+        ? prevState.board.jibeTargetHeadingRad
+        : prevState.board.headingRad;
     const boardFwd: Vec3 = {
-      x: Math.cos(prevState.board.headingRad),
+      x: Math.cos(refHeading),
       y: 0,
-      z: Math.sin(prevState.board.headingRad),
+      z: Math.sin(refHeading),
     };
     const tackSign = dot(boardFwd, cw) >= 0 ? 1 : -1;
 
-    // Target riding window position: ~1:45 / 10:15 (az = +-0.72 rad, el = 0.78 rad)
-    const targetAz = tackSign * 0.72;
-    const targetEl = 0.78;
+    // Target riding window position: sweeps across 12 o'clock on jibe, trims to +-0.72 rad on tack
+    const targetAz = tackSign * (prevState.board.jibeTimer > 0 ? 0.35 : 0.72);
+    const targetEl = prevState.board.jibeTimer > 0 ? 0.85 : 0.78;
     const cosEl = Math.cos(targetEl);
     const targetRadial: Vec3 = {
       x: cosEl * (Math.cos(targetAz) * dw.x + Math.sin(targetAz) * cw.x),
@@ -209,11 +218,18 @@ export class KitesurfSimulation {
       this.accumulator -= FIXED_DT;
       steps++;
       // One-shot triggers fire only on the first substep
-      if (currentInput.jumpTriggered || currentInput.relaunchTriggered) {
+      if (
+        currentInput.jumpTriggered ||
+        currentInput.relaunchTriggered ||
+        currentInput.boardThrowTriggered ||
+        currentInput.jibeTriggered
+      ) {
         currentInput = {
           ...currentInput,
           jumpTriggered: false,
           relaunchTriggered: false,
+          boardThrowTriggered: false,
+          jibeTriggered: false,
         };
       }
     }
@@ -270,15 +286,28 @@ export class KitesurfSimulation {
       dt,
     );
 
-    const { board, rider, crashedNow, crashReason, landedJumpHeightM } = boardStep;
+    const { board, rider, crashedNow, crashReason, landedJumpHeightM, completedJibe } = boardStep;
 
     // 5. Solve 4-line high-Y catenary geometry
     const barRightAxis = this.computeBarRightAxis(rider.barPos, kite.position, kite.right);
     const lines = solveLineSet(rider.barPos, barRightAxis, rider.barSteer, kite, this.spec);
 
     // 6. Evaluate tricks & combos, then advance persistent airborne trick tracker
+    this.trickTracker.jibeCooldown = Math.max(0, this.trickTracker.jibeCooldown - dt);
     const landedCleanly = !crashedNow && landedJumpHeightM > 0;
-    const trickRes = evaluateTricks(this.trickTracker, board, rider, kite, landedCleanly, dt);
+    const trickRes = evaluateTricks(
+      this.trickTracker,
+      board,
+      rider,
+      kite,
+      landedCleanly,
+      dt,
+      completedJibe,
+    );
+
+    if (completedJibe && trickRes.completedTrick?.type === 'carving-jibe') {
+      this.trickTracker.jibeCooldown = 1.5;
+    }
 
     if (board.isAirborne) {
       this.trickTracker.wasAirborne = true;
@@ -294,9 +323,20 @@ export class KitesurfSimulation {
         this.trickTracker.maxYawRad,
         Math.abs(rider.airYawRad),
       );
+      this.trickTracker.maxPitchRad = Math.max(
+        this.trickTracker.maxPitchRad,
+        Math.abs(rider.airPitchRad),
+      );
       if (Math.abs(rider.airRollRad) > 0.15) {
         this.trickTracker.rollSign = Math.sign(rider.airRollRad);
       }
+      if (Math.abs(rider.airPitchRad) > 0.15) {
+        this.trickTracker.pitchSign = Math.sign(rider.airPitchRad);
+      }
+      this.trickTracker.boardThrows = Math.max(
+        this.trickTracker.boardThrows,
+        rider.boardOff.throwsCompleted,
+      );
       if (kite.isLooping || Math.abs(kite.loopProgressRad) >= Math.PI * 1.5) {
         this.trickTracker.didKiteLoop = true;
       }
@@ -304,7 +344,7 @@ export class KitesurfSimulation {
         this.trickTracker.grabsUsed.add(rider.grab);
       }
     } else if (this.trickTracker.wasAirborne) {
-      this.trickTracker = makeTrickTracker();
+      this.trickTracker = makeTrickTracker(this.trickTracker.jibeCooldown);
     }
 
     // 7. Update callouts, jump peak, score, and callbacks
