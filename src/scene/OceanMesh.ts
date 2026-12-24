@@ -14,7 +14,7 @@ const HORIZON_RADIUS = 1400;
 const LINEAR_SCALE = 38.0; // ~0.345m triangle spacing near origin (38 / 110)
 const NONLINEAR_POWER = 3.4;
 const GRID_SNAP_STEP = 2.0;
-const MAX_WAKE_POINTS = 16;
+const MAX_WAKE_POINTS = 48;
 
 const OCEAN_VERTEX_SHADER = /* glsl */ `
 #define MAX_WAVES 8
@@ -243,40 +243,59 @@ float fbmFoam(vec2 p) {
   return v;
 }
 
-// 4-octave scrolling procedural micro-ripple + capillary normal perturbation
-vec3 computeMicroRippleNormal(vec2 xz, float camDist) {
-  float detailFade = 1.0 - smoothstep(14.0, 320.0, camDist);
-  if (detailFade <= 0.001) return vec3(0.0, 1.0, 0.0);
+// fBM whose octaves fade out once their wavelength approaches the pixel footprint (in the same units as p),
+// so thresholded foam never shimmers or turns into 1-pixel speckle at distance. Re-centred around 0.5.
+float fbmLod(vec2 p, float footprint) {
+  float v = 0.0;
+  float a = 0.5;
+  float wsum = 0.0;
+  float freq = 1.0;
+  mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+  for (int i = 0; i < 4; i++) {
+    float w = 1.0 - smoothstep(0.18, 0.5, footprint * freq);
+    v += a * w * noiseGrad(p).x;
+    wsum += a * w;
+    p = rot * p * 2.07 + vec2(9.2, 13.7);
+    freq *= 2.07;
+    a *= 0.5;
+  }
+  // octaves that dropped out contribute their mean (0.5) so the thresholds stay put
+  return v + (0.9375 - wsum) * 0.5;
+}
 
+// Multi-octave scrolling normal-map style ripples (chop -> capillary). Four rotated, only mildly
+// wind-stretched layers moving in slightly different directions; each octave fades by pixel footprint
+// so the sky reflection breaks up into fine detail near the camera and averages out cleanly far away.
+vec3 computeMicroRippleNormal(vec2 xz, float footprint) {
   vec2 wDir = normalize(uWindDir + vec2(1e-5, 0.0));
   vec2 wPerp = vec2(-wDir.y, wDir.x);
+  // Layer directions fan around the wind (+-28 deg) so the pattern never reads as straight combed lines
+  vec2 d1 = normalize(wDir * 0.88 + wPerp * 0.47);
+  vec2 d2 = normalize(wDir * 0.88 - wPerp * 0.47);
+  vec2 d3 = wDir;
 
-  // Align ripples slightly stretched perpendicular to wind
-  vec2 uv1 = vec2(dot(xz, wDir) * 0.42, dot(xz, wPerp) * 0.28) - vec2(uTime * 0.62, uTime * 0.14);
-  vec2 uv2 = vec2(dot(xz, wDir) * 1.15, dot(xz, wPerp) * 0.85) - vec2(uTime * 1.05, -uTime * 0.31);
-  vec2 uv3 = vec2(dot(xz, wDir) * 2.85, dot(xz, wPerp) * 2.35) - vec2(uTime * 1.65, uTime * 0.48);
+  vec2 p1 = vec2(dot(xz, d1), dot(xz, vec2(-d1.y, d1.x)) * 1.25) * 0.85 - vec2(uTime * 0.55, 0.0);
+  vec2 p2 = vec2(dot(xz, d2), dot(xz, vec2(-d2.y, d2.x)) * 1.30) * 1.9 - vec2(uTime * 0.95, 0.0);
+  vec2 p3 = vec2(dot(xz, d3), dot(xz, wPerp) * 1.35) * 4.3 - vec2(uTime * 1.55, uTime * 0.2);
+  vec2 p4 = vec2(dot(xz, d1 + d2), dot(xz, wPerp) * 1.4) * 8.6 - vec2(uTime * 2.3, -uTime * 0.4);
 
-  vec3 n1 = noiseGrad(uv1);
-  vec3 n2 = noiseGrad(uv2);
-  vec3 n3 = noiseGrad(uv3);
+  // fraction of a ripple period covered by one pixel (>0.5 would alias)
+  float f1 = 1.0 - smoothstep(0.16, 0.5, footprint * 0.85);
+  float f2 = 1.0 - smoothstep(0.16, 0.5, footprint * 1.9);
+  float f3 = 1.0 - smoothstep(0.16, 0.5, footprint * 4.3);
+  float f4 = 1.0 - smoothstep(0.16, 0.5, footprint * 8.6);
 
-  // Close-range capillary wind ripples for crisp liquid micro-glints
-  float capFade = 1.0 - smoothstep(10.0, 68.0, camDist);
-  vec2 capGrad = vec2(0.0);
-  if (capFade > 0.001) {
-    vec2 uv4 = vec2(dot(xz, wDir) * 5.6, dot(xz, wPerp) * 4.8) - vec2(uTime * 2.35, -uTime * 0.72);
-    capGrad = noiseGrad(uv4).yz * (0.032 * capFade);
-  }
+  vec2 g = vec2(0.0);
+  g += (d1 * noiseGrad(p1).y + vec2(-d1.y, d1.x) * noiseGrad(p1).z * 1.25) * 0.12 * f1;
+  g += (d2 * noiseGrad(p2).y + vec2(-d2.y, d2.x) * noiseGrad(p2).z * 1.30) * 0.085 * f2;
+  vec3 n3 = noiseGrad(p3);
+  g += (d3 * n3.y + wPerp * n3.z * 1.35) * 0.058 * f3;
+  vec3 n4 = noiseGrad(p4);
+  g += (wDir * n4.y + wPerp * n4.z * 1.4) * 0.036 * f4;
 
-  // Combine gradients and rotate back to world XZ
-  vec2 localGrad = n1.yz * 0.115 + n2.yz * 0.08 + n3.yz * 0.048 + capGrad;
-  vec2 worldGrad = wDir * localGrad.x + wPerp * localGrad.y;
-
-  // Slightly calmer ripples in the sheltered flat-water lagoon
   float lagoonCalm = mix(1.0, 0.65, uIsLagoon * (1.0 - smoothstep(70.0, 108.0, xz.y - uShoreZ)));
-  worldGrad *= detailFade * lagoonCalm;
-
-  return normalize(vec3(-worldGrad.x, 1.0, -worldGrad.y));
+  g *= lagoonCalm * (0.55 + 0.45 * smoothstep(5.0, 25.0, uWindKnots));
+  return vec3(-g.x, 1.0, -g.y);
 }
 
 // GGX microfacet specular distribution + Smith visibility approximation
@@ -307,8 +326,9 @@ void main() {
 
   // Combine analytical Gerstner normal with 3-octave scrolling micro-ripple normal
   vec3 baseN = normalize(vNormal);
-  vec3 microN = computeMicroRippleNormal(vWorldPos.xz, camDist);
-  vec3 N = normalize(vec3(baseN.x + microN.x, baseN.y * microN.y, baseN.z + microN.z));
+  float footprint = max(length(fwidth(vWorldPos.xz)), 1e-3); // metres per pixel
+  vec3 microN = computeMicroRippleNormal(vWorldPos.xz, footprint);
+  vec3 N = normalize(vec3(baseN.x + microN.x, baseN.y, baseN.z + microN.z));
   if (dot(N, V) < 0.0) {
     N = normalize(N - V * (dot(N, V) - 0.02));
   }
@@ -350,17 +370,6 @@ void main() {
   float farDesat = smoothstep(60.0, 900.0, camDist);
   refractedColor = mix(vec3(bodyLuma), refractedColor, mix(0.70, 0.5, farDesat));
   vec3 surfaceColor = mix(refractedColor, skyRefl, fresnel);
-
-  // Far-field swell streaks: low-frequency wind-aligned brightness variation so distant water
-  // is not a flat band (fades in where the micro ripples fade out)
-  {
-    vec2 wD = normalize(uWindDir + vec2(1e-5, 0.0));
-    vec2 wP = vec2(-wD.y, wD.x);
-    vec2 sp = vec2(dot(vWorldPos.xz, wD) * 0.0042, dot(vWorldPos.xz, wP) * 0.016);
-    float streak = noiseGrad(sp - vec2(uTime * 0.01, 0.0)).x * 0.6 + noiseGrad(sp * 2.3 + 4.1).x * 0.4;
-    float farBand = smoothstep(90.0, 320.0, camDist) * (1.0 - smoothstep(900.0, 1400.0, camDist));
-    surfaceColor *= 1.0 + (streak - 0.5) * 0.22 * farBand;
-  }
 
   // Tri-lobe GGX sun specular glints (crisp capillary diamonds + tight sparkle + soft sun path)
   float glintFade = 1.0 - smoothstep(25.0, 260.0, camDist);
@@ -405,69 +414,77 @@ void main() {
     reefFoam = smoothstep(0.38, 0.72, lacyPattern + reefTrigger * 0.55) * reefTrigger;
   }
 
-  // 4. Board wake / splash trail around uRiderPos and uWakePoints
-  float wakeAccum = 0.0;
-  for (int i = 0; i < MAX_WAKE_POINTS; i++) {
-    if (i >= uWakeCount) break;
-    vec4 wp = uWakePoints[i];
-    float age = wp.z;
-    float intensity = wp.w;
-    if (intensity <= 0.001) continue;
+  // 4. Board wake: semi-transparent aerated trail. Bright and dense right at the board, then it
+  //    tears into lacy streaks (threshold rises with age) and is gone after ~5 s.
+  float wakeFoam = 0.0;
+  float wakeTurq = 0.0;
+  float riderFlat = length(vWorldPos.xz - uRiderPos.xz);
+  if (riderFlat < 70.0) {
+    float sumW = 0.0;
+    float sumWAge = 0.0;
+    for (int i = 0; i < MAX_WAKE_POINTS; i++) {
+      if (i >= uWakeCount) break;
+      vec4 wp = uWakePoints[i];
+      float age = wp.z;
+      vec2 dv = vWorldPos.xz - wp.xy;
+      float radius = 0.55 + age * 0.30;
+      float d2 = dot(dv, dv);
+      if (d2 > radius * radius * 2.4 || wp.w <= 0.001) continue;
+      float radial = exp(-d2 / (radius * radius) * 1.7);
+      float life = 1.0 - smoothstep(0.8, 4.9, age);
+      sumW += radial * life * wp.w * (0.55 + 0.75 * exp(-age * 2.2));
+      sumWAge += radial * life * wp.w * age;
+    }
+    // Board contact patch while planing on the water
+    float riderOnWater = 1.0 - smoothstep(0.35, 1.5, uRiderPos.y);
+    float contact = exp(-riderFlat * riderFlat * 2.2) * riderOnWater;
+    sumW += contact * 0.35;
+    float meanAge = sumWAge / max(sumW, 1e-3) / 4.9;
+    float wakeMask = clamp(sumW, 0.0, 1.4);
 
-    float d = length(vWorldPos.xz - wp.xy);
-    float radius = 0.58 + age * 0.88;
-    float radial = 1.0 - smoothstep(radius * 0.18, radius, d);
-    // Hollow lacy V-wake feel as the wake ages
-    float ringBoost = mix(1.0, smoothstep(0.0, 0.55, d / max(radius, 0.01)), clamp(age * 0.45, 0.0, 0.65));
-    float decay = exp(-age * 0.68);
-    wakeAccum += radial * ringBoost * decay * intensity;
+    float wakeLace = fbmLod(vWorldPos.xz * 1.7 - foamDrift * 0.3, footprint * 1.7) * 0.65
+                   + fbmLod(vWorldPos.xz * 4.6 + vec2(5.3, 1.7), footprint * 4.6) * 0.35;
+    wakeLace = clamp((wakeLace - 0.47) * 2.0 + 0.5, 0.0, 1.0);
+    float thr = 0.40 + meanAge * 0.26;
+    float v = wakeLace * 0.62 + min(wakeMask, 1.0) * 0.40;
+    wakeFoam = smoothstep(thr, thr + 0.26 + footprint * 0.1, v) * smoothstep(0.04, 0.34, wakeMask) * 0.82;
+    wakeTurq = smoothstep(thr - 0.20, thr + 0.05, v) * smoothstep(0.02, 0.2, wakeMask);
   }
 
-  // Immediate board contact spray ring when rider is near the water
-  float riderOnWater = 1.0 - smoothstep(0.35, 1.5, uRiderPos.y);
-  float riderDist = length(vWorldPos.xz - uRiderPos.xz);
-  wakeAccum += (1.0 - smoothstep(0.25, 1.35, riderDist)) * riderOnWater * 0.55;
-
-  float wakeMask = clamp(wakeAccum, 0.0, 1.25);
-  float wakeFoam = smoothstep(0.26, 0.66, lacyPattern * 0.72 + wakeMask * 0.68) * clamp(wakeMask, 0.0, 1.0);
-
   // 5. Wind-driven whitecaps: absent below ~10 kt, scattered at 20 kt, widespread by 30+ kt.
-  //    Small breaking crests locked to wave tops. Each lattice cell has a birth -> decay lifecycle
-  //    (fast flash, slow fade) and re-rolls whether it breaks on every cycle. Lacy edges come from
-  //    noise; thin wind-aligned streaks trail downwind from older breaks and fade out.
+  //    Mid-scale breaking clusters locked to wave crests. Each lattice cell has a birth -> decay
+  //    lifecycle and re-rolls whether it breaks every cycle. Soft lacy texture comes from LOD-faded fBM
+  //    pushed through a wide smoothstep band, so there are no hard 1-pixel speckles and detail fades
+  //    out with the pixel footprint instead of shimmering.
   float capCover = pow(clamp((uWindKnots - 10.0) / 24.0, 0.0, 1.0), 1.15);
   float whitecap = 0.0;
   if (capCover > 0.001 && vAmpScale > 0.35) {
     vec2 wD = normalize(uWindDir + vec2(1e-5, 0.0));
-    vec2 wP = vec2(-wD.y, wD.x);
-    float capScale = 1.0 / (1.0 + smoothstep(60.0, 500.0, camDist) * 1.6);
-    float cellSize = 3.6 / capScale;
-    float chance = 0.18 + capCover * 0.7;
+    float cellSize = 7.5 * (1.0 + smoothstep(80.0, 500.0, camDist) * 1.2);
+    float chance = 0.42 + capCover * 0.58;
     vec2 cq = (vWorldPos.xz - wD * (uTime * 2.2)) / cellSize;
     float breakLife = capLife(cq, uTime, chance);
-    float trailLife = capLife((vWorldPos.xz - wD * (uTime * 2.2 + 5.0 / capScale)) / cellSize, uTime, chance)
-                    + 0.6 * capLife((vWorldPos.xz - wD * (uTime * 2.2 + 10.0 / capScale)) / cellSize, uTime, chance);
-    // Crest lock: only the tops of the steeper wave faces break; noise roughens the edge into lace
-    float edgeN = fbmFoam(vWorldPos.xz * 1.9 * capScale + wD * uTime * 0.5);
-    float crestMask = smoothstep(0.12, 0.48, vWaveHeight + (edgeN - 0.5) * 0.7 + (0.6 - vJacobian) * 0.35);
-    float lace = smoothstep(0.38, 0.68, fbmFoam(vWorldPos.xz * 3.4 * capScale - foamDrift));
-    float cap = breakLife * crestMask * (0.12 + 0.88 * lace);
-    cap = smoothstep(0.08, 0.50, cap);
-    // Thin streaks: stretched along the wind, narrow across it
-    float sN = noiseGrad(vec2(dot(vWorldPos.xz, wD) * 0.07 - uTime * 0.35, dot(vWorldPos.xz, wP) * 2.1) * capScale).x
-             * 0.65 + noiseGrad(vec2(dot(vWorldPos.xz, wD) * 0.19, dot(vWorldPos.xz, wP) * 4.4) * capScale + 5.0).x * 0.35;
-    float streak = smoothstep(0.50, 0.70, sN) * smoothstep(0.1, 0.6, trailLife) * 0.55 * (1.0 - cap);
-    whitecap = clamp(cap + streak, 0.0, 1.0) * (1.0 - smoothstep(500.0, 1100.0, camDist));
+    float trailLife = capLife((vWorldPos.xz - wD * (uTime * 2.2 + 7.0)) / cellSize, uTime, chance);
+    float edgeN = fbmLod(vWorldPos.xz * 0.55 + wD * uTime * 0.4, footprint * 0.55);
+    float crestMask = smoothstep(-0.12, 0.32, vWaveHeight + (edgeN - 0.5) * 0.8 + (0.6 - vJacobian) * 0.45);
+    float density = clamp((breakLife * 1.9 + 0.5 * trailLife) * (0.75 + 0.6 * capCover), 0.0, 1.0) * crestMask;
+    float lace = fbmLod(vWorldPos.xz * 0.95 - foamDrift, footprint * 0.95) * 0.6
+               + fbmLod(vWorldPos.xz * 2.7 + foamDrift * 0.5 + vec2(3.1, 8.2), footprint * 2.7) * 0.4;
+    lace = clamp((lace - 0.47) * 2.0 + 0.5, 0.0, 1.0);
+    float band = 0.17 + footprint * 0.08;
+    float thrCap = 0.80 - density * 0.34;
+    whitecap = smoothstep(thrCap, thrCap + band, lace) * smoothstep(0.03, 0.2, density) * 0.92;
+    whitecap *= 1.0 - smoothstep(450.0, 1000.0, camDist);
   }
 
   // Fade micro-foam gracefully toward the distant horizon to avoid harsh noise
   float foamDistFade = 1.0 - smoothstep(260.0, 950.0, camDist);
-  float totalFoam = clamp((crestFoam * 0.9 + shoreFoam * 0.92 + reefFoam * 0.88 + wakeFoam) * foamDistFade + whitecap * 0.85, 0.0, 1.0);
+  float totalFoam = clamp((crestFoam * 0.9 + shoreFoam * 0.92 + reefFoam * 0.88 + wakeFoam) * foamDistFade + whitecap * 0.9, 0.0, 1.0);
 
   // Submerged aerated turquoise-bubble underlayer for organic foam transitions
   float bubbleUnder = smoothstep(0.06, 0.42, totalFoam) * (1.0 - smoothstep(0.52, 0.88, totalFoam));
   vec3 aeratedColor = mix(uShallowColor, vec3(0.45, 0.92, 0.90), 0.45) * (0.55 + 0.45 * NdotL);
-  surfaceColor = mix(surfaceColor, aeratedColor, bubbleUnder * 0.48);
+  surfaceColor = mix(surfaceColor, aeratedColor, max(bubbleUnder * 0.48, wakeTurq * 0.34 * (1.0 - totalFoam)));
 
   vec3 foamLit = mix(uSkyHorizon * 0.78, vec3(0.97, 0.98, 1.0) * (0.72 + 0.35 * uSunColor), 0.45 + 0.55 * NdotL);
   surfaceColor = mix(surfaceColor, foamLit, smoothstep(0.14, 0.86, totalFoam));
