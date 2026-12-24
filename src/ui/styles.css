@@ -327,6 +327,81 @@
   gap: 8px;
 }
 
+/* Kite colorway Clay marbles */
+.hud-kite-block {
+  padding: 5px 12px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.hud-kite-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-kite-name {
+  color: var(--clay-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.hud-marbles {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+}
+
+.hud-marble {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  cursor: pointer;
+  background:
+    radial-gradient(
+      circle at 62% 30%,
+      rgba(255, 255, 255, 0.42) 0%,
+      rgba(255, 255, 255, 0.14) 22%,
+      rgba(255, 255, 255, 0) 52%
+    ),
+    radial-gradient(
+      circle at 62% 30%,
+      var(--marble-light) 0%,
+      var(--marble-base) 56%,
+      var(--marble-shade) 100%
+    );
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.22),
+    0 4px 10px -3px rgba(0, 0, 0, 0.65);
+  transition:
+    transform var(--clay-duration) var(--clay-ease),
+    box-shadow var(--clay-duration) var(--clay-ease);
+}
+
+.hud-marble:hover {
+  transform: scale(1.1);
+}
+
+.hud-marble.is-selected {
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.24),
+    0 0 0 2px var(--clay-surface),
+    0 0 0 3.75px var(--clay-accent);
+}
+
+.hud-marble:focus-visible {
+  outline: 2px solid var(--clay-accent);
+  outline-offset: 3px;
+}
+
 /* Wind slider */
 .hud-slider-block {
   padding: 4px 12px 8px;
@@ -662,6 +737,7 @@
   .hud-icon-btn,
   .hud-row,
   .hud-row-dot,
+  .hud-marble,
   .hud-segment-btn,
   .hud-sheet-fill,
   .hud-slider-input::-webkit-slider-thumb,

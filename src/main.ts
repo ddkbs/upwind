@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
-import type { CameraMode, ControlMode, SpotId } from './types';
+import type { CameraMode, ControlMode, KiteThemeId, SpotId } from './types';
 import { KitesurfSimulation } from './physics/simulation';
 import { KeyboardController } from './physics/controls';
 import { SceneController } from './scene/SceneController';
+import { loadSavedKiteTheme, saveKiteTheme } from './scene/KiteThemes';
 import { SoundEngine } from './audio/SoundEngine';
 import { Hud } from './ui/Hud';
 
@@ -24,13 +25,18 @@ function bootstrap(): void {
     },
   });
 
-  sceneController = new SceneController(root, sim.getSpot());
+  const initialKiteTheme = loadSavedKiteTheme();
+  sceneController = new SceneController(root, sim.getSpot(), initialKiteTheme);
   const controls = new KeyboardController('simple');
 
   const hud = new Hud(root, {
     onSpotChange: (spotId: SpotId) => {
       sim.setSpot(spotId);
       sceneController?.applySpot(sim.getSpot());
+    },
+    onKiteThemeChange: (themeId: KiteThemeId) => {
+      sceneController?.setKiteTheme(themeId);
+      saveKiteTheme(themeId);
     },
     onWindChange: (windKnots: number) => {
       sim.setWindKnots(windKnots);
@@ -84,13 +90,20 @@ function bootstrap(): void {
       sceneController?.getCameraMode() ?? 'chase',
       controls.getMode(),
       sound.isEnabled(),
+      sceneController?.getKiteTheme() ?? initialKiteTheme,
     );
   };
 
   // Render initial frame immediately
   const initialState = sim.getState();
   sceneController.render(initialState, sim.getSpot(), 0.016);
-  hud.update(initialState, sceneController.getCameraMode(), controls.getMode(), sound.isEnabled());
+  hud.update(
+    initialState,
+    sceneController.getCameraMode(),
+    controls.getMode(),
+    sound.isEnabled(),
+    sceneController.getKiteTheme(),
+  );
 
   rafId = requestAnimationFrame(frame);
 

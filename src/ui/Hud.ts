@@ -3,16 +3,19 @@ import { TutorialOverlay } from './TutorialOverlay';
 import type {
   CameraMode,
   ControlMode,
+  KiteThemeId,
   SimulationState,
   SpotId,
   TrickCallout,
 } from '../types';
 import { SPOT_LIST } from '../spots/presets';
+import { DEFAULT_KITE_THEME, KITE_THEMES, KITE_THEME_LIST } from '../scene/KiteThemes';
 
 export type HudMenu = 'none' | 'settings' | 'controls';
 
 export interface HudCallbacks {
   onSpotChange: (spotId: SpotId) => void;
+  onKiteThemeChange: (themeId: KiteThemeId) => void;
   onWindChange: (windKnots: number) => void;
   onControlModeChange: (mode: ControlMode) => void;
   onCameraModeChange: (mode: CameraMode) => void;
@@ -80,6 +83,8 @@ export class Hud {
   private readonly controlsPopoverEl: HTMLDivElement;
 
   private readonly spotButtons = new Map<SpotId, HTMLButtonElement>();
+  private readonly kiteThemeButtons = new Map<KiteThemeId, HTMLButtonElement>();
+  private readonly kiteThemeNameEl: HTMLSpanElement;
   private readonly cameraButtons = new Map<CameraMode, HTMLButtonElement>();
   private readonly controlModeButtons = new Map<ControlMode, HTMLButtonElement>();
   private readonly windSliderEl: HTMLInputElement;
@@ -99,6 +104,7 @@ export class Hud {
   private lastBannerText = '';
   private lastBannerVisible = false;
   private lastSpotId: SpotId | null = null;
+  private lastKiteThemeId: KiteThemeId | null = null;
   private lastCameraMode: CameraMode | null = null;
   private lastControlMode: ControlMode | null = null;
   private lastSoundState: boolean | null = null;
@@ -269,6 +275,45 @@ export class Hud {
       spotGroup.appendChild(btn);
     }
 
+    // Kite colorway marble swatch group (Clay marbles: 2 stacked radial gradients, light at 62% 30%)
+    const kiteBlock = document.createElement('div');
+    kiteBlock.className = 'hud-kite-block';
+
+    const kiteHeader = document.createElement('div');
+    kiteHeader.className = 'hud-kite-header';
+    const kiteTitle = document.createElement('span');
+    kiteTitle.className = 'hud-slider-title';
+    kiteTitle.textContent = 'Kite';
+    this.kiteThemeNameEl = document.createElement('span');
+    this.kiteThemeNameEl.className = 'hud-kite-name';
+    this.kiteThemeNameEl.textContent = KITE_THEMES[DEFAULT_KITE_THEME].name;
+    kiteHeader.append(kiteTitle, this.kiteThemeNameEl);
+
+    const marbleRow = document.createElement('div');
+    marbleRow.className = 'hud-marbles';
+    marbleRow.setAttribute('role', 'radiogroup');
+    marbleRow.setAttribute('aria-label', 'Kite colorway');
+
+    for (const theme of KITE_THEME_LIST) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hud-marble';
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-label', theme.name);
+      btn.setAttribute('aria-checked', 'false');
+      btn.title = theme.name;
+      btn.style.setProperty('--marble-base', theme.swatch);
+      btn.style.setProperty('--marble-light', theme.swatchLight);
+      btn.style.setProperty('--marble-shade', theme.swatchShade);
+      btn.addEventListener('click', () => {
+        this.callbacks.onKiteThemeChange(theme.id);
+      });
+      this.kiteThemeButtons.set(theme.id, btn);
+      marbleRow.appendChild(btn);
+    }
+
+    kiteBlock.append(kiteHeader, marbleRow);
+
     // Wind slider block
     const windBlock = document.createElement('div');
     windBlock.className = 'hud-slider-block';
@@ -401,6 +446,8 @@ export class Hud {
     this.settingsPopoverEl.append(
       spotGroup,
       this.createDivider(),
+      kiteBlock,
+      this.createDivider(),
       windBlock,
       this.createDivider(),
       controlsGroup,
@@ -473,7 +520,8 @@ export class Hud {
     state: SimulationState,
     cameraMode: CameraMode,
     controlMode: ControlMode,
-    soundEnabled: boolean
+    soundEnabled: boolean,
+    kiteThemeId: KiteThemeId = DEFAULT_KITE_THEME
   ): void {
     this.soundEnabled = soundEnabled;
 
@@ -541,6 +589,16 @@ export class Hud {
       this.lastSpotId = state.spotId;
       for (const [id, btn] of this.spotButtons) {
         btn.classList.toggle('is-selected', id === state.spotId);
+      }
+    }
+
+    if (kiteThemeId !== this.lastKiteThemeId) {
+      this.lastKiteThemeId = kiteThemeId;
+      this.kiteThemeNameEl.textContent = KITE_THEMES[kiteThemeId].name;
+      for (const [id, btn] of this.kiteThemeButtons) {
+        const active = id === kiteThemeId;
+        btn.classList.toggle('is-selected', active);
+        btn.setAttribute('aria-checked', String(active));
       }
     }
 
