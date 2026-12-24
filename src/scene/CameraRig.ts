@@ -138,24 +138,24 @@ export class CameraRig {
       posLambda = 3.2;
       targetLambda = 5.5;
     } else if (this.mode === 'pov') {
-      // True body-mounted first-person GoPro SuperView POV:
-      // sits slightly back inside the rider's head/brow so shoulders, arms, bar, legs, and board are visible
+      // True body-mounted first-person GoPro POV:
+      // rigidly locked to eye/visor mount (zero translational lag!) framing arms, gripped bar, waves & kite
       if (povMount) {
         this.desiredPos.copy(povMount.pos);
-        // Frame bar + arms + approaching waves + kite overhead
+        // Frame gripped control bar + forearms + approaching waves + kite ahead
         this.desiredTarget
           .copy(povMount.lookHint)
-          .lerp(this.barPos, 0.22)
-          .lerp(this.kitePos, kite.isLooping ? 0.28 : 0.16);
+          .lerp(this.barPos, 0.28)
+          .lerp(this.kitePos, kite.isLooping ? 0.30 : 0.18);
 
         // True body roll/flip up-vector during saltos & rolls; HyperSmooth horizon blend on water
-        const bodyUpWeight = board.isAirborne || rider.posture === 'crashing' ? 0.92 : 0.36;
+        const bodyUpWeight = board.isAirborne || rider.posture === 'crashing' ? 0.92 : 0.28;
         this.desiredUp.copy(this.worldUp).lerp(povMount.up, bodyUpWeight).normalize();
       } else {
         this.desiredPos
           .copy(this.headPos)
-          .addScaledVector(this.toKite, -0.22);
-        this.desiredPos.y += 0.12;
+          .addScaledVector(this.toKite, 0.08);
+        this.desiredPos.y += 0.14;
         this.desiredTarget
           .copy(this.barPos)
           .lerp(this.kitePos, 0.22)
@@ -163,9 +163,9 @@ export class CameraRig {
         this.desiredUp.copy(this.worldUp);
       }
 
-      desiredFov = 88 + Math.min(6, Math.max(0, board.heightAboveWater) * 0.45 + (kite.isLooping ? 3 : 0));
-      posLambda = 34.0;
-      targetLambda = 18.0;
+      desiredFov = 82 + Math.min(6, Math.max(0, board.heightAboveWater) * 0.4 + (kite.isLooping ? 3 : 0));
+      posLambda = 100.0;
+      targetLambda = 20.0;
     } else {
       // 'kite' mode: wide wind-window view framing full 22m lines + rider + Core XR canopy
       const upwindDist = 23.0 + Math.max(0, board.heightAboveWater) * 0.8;
@@ -205,7 +205,12 @@ export class CameraRig {
       this.currentFov = desiredFov;
       this.initialized = true;
     } else {
-      this.currentPos.lerp(this.desiredPos, dampFactor(posLambda, safeDt));
+      // In POV mode, lock camera position rigidly to the body mount (zero trailing lag at high speed!)
+      if (this.mode === 'pov') {
+        this.currentPos.copy(this.desiredPos);
+      } else {
+        this.currentPos.lerp(this.desiredPos, dampFactor(posLambda, safeDt));
+      }
       this.currentTarget.lerp(
         this.desiredTarget,
         dampFactor(targetLambda, safeDt),

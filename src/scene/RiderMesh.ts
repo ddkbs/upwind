@@ -6,8 +6,8 @@ const BOARD_WIDTH = 0.41;
 const FOOT_STANCE_HALF_X = 0.27;
 const UPPER_LEG_LEN = 0.43;
 const LOWER_LEG_LEN = 0.42;
-const UPPER_ARM_LEN = 0.31;
-const LOWER_ARM_LEN = 0.30;
+const UPPER_ARM_LEN = 0.34;
+const LOWER_ARM_LEN = 0.33;
 const LATHE_SEGMENTS = 14;
 
 function clamp(v: number, min: number, max: number): number {
@@ -1677,15 +1677,17 @@ export class RiderMesh {
     this.boardGroup.worldToLocal(this.tmpBarRight);
     this.tmpBarCenter.addVectors(this.tmpBarLeft, this.tmpBarRight).multiplyScalar(0.5);
 
-    // Match left/right shoulder to nearest bar grip to prevent crossed arms
-    const distLL = this.tmpShoulderL.distanceToSquared(this.tmpBarLeft);
-    const distLR = this.tmpShoulderL.distanceToSquared(this.tmpBarRight);
+    // Grip on the carbon bar's ergonomic inner grip zones (~68% from center to bar tips, not the outer floats)
+    const gripL = this.tmpVecA.copy(this.tmpBarCenter).lerp(this.tmpBarLeft, 0.68);
+    const gripR = this.tmpVecB.copy(this.tmpBarCenter).lerp(this.tmpBarRight, 0.68);
+    const distLL = this.tmpShoulderL.distanceToSquared(gripL);
+    const distLR = this.tmpShoulderL.distanceToSquared(gripR);
     if (distLL <= distLR) {
-      this.tmpTargetLeft.copy(this.tmpBarLeft);
-      this.tmpTargetRight.copy(this.tmpBarRight);
+      this.tmpTargetLeft.copy(gripL);
+      this.tmpTargetRight.copy(gripR);
     } else {
-      this.tmpTargetLeft.copy(this.tmpBarRight);
-      this.tmpTargetRight.copy(this.tmpBarLeft);
+      this.tmpTargetLeft.copy(gripR);
+      this.tmpTargetRight.copy(gripL);
     }
 
     const trailingIsLeft = s >= 0;
@@ -1802,14 +1804,24 @@ export class RiderMesh {
     this.orientLimbWithPole(this.rightLowerArm, this.tmpVecB, this.tmpTargetRight, this.tmpPole);
   }
 
-  /** Show/hide the head mesh (hidden in first-person POV so camera sits cleanly inside the body). */
+  /** Show/hide the head mesh (hidden in first-person POV so camera sits cleanly at eye/visor level). */
   public setHeadVisible(visible: boolean): void {
     this.head.visible = visible;
   }
 
   /**
-   * Computes world-space first-person POV camera mount locked to the rider's body
-   * (slightly pulled back at brow/collar level so arms, bar, legs, and board remain in view).
+   * Returns the rider's actual visual spreader-bar hook position in world space
+   * so the control bar, chicken loop, and hands align with zero gap.
+   */
+  public getVisualHarnessPos(outHarness: THREE.Vector3): void {
+    this.group.updateMatrixWorld(true);
+    outHarness.set(0, 0.04, -0.175);
+    this.pelvis.localToWorld(outHarness);
+  }
+
+  /**
+   * Computes world-space first-person POV camera mount cleanly at eye/visor height
+   * forward of the neck collar (zero torso-rim clipping, arms & gripped bar framed naturally).
    */
   public getPovMount(
     outPos: THREE.Vector3,
@@ -1817,15 +1829,15 @@ export class RiderMesh {
     outLookHint: THREE.Vector3,
   ): void {
     this.group.updateMatrixWorld(true);
-    // Mounted cleanly at forehead/brow height slightly forward of the neck collar (zero torso-rim clipping)
-    outPos.set(0, 0.29, -0.06);
+    // Eye / GoPro visor mount cleanly in front of the neck collar so torso never blocks the lens
+    outPos.set(0, 0.27, -0.15);
     this.head.localToWorld(outPos);
 
     // True body up axis from torso world transform (flips/rolls with 360s, 720s, and saltos!)
     outUp.set(0, 1, 0).transformDirection(this.torso.matrixWorld).normalize();
 
-    // Forward-downward gaze across arms, control bar, approaching waves, and kite
-    outLookHint.set(this.stanceSign * 3.8, -0.35, -6.5);
+    // Natural gaze across the gripped bar, approaching waves, and kite
+    outLookHint.set(this.stanceSign * 2.2, 0.12, -5.8);
     this.torso.localToWorld(outLookHint);
   }
 

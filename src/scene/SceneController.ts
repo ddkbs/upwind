@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CameraMode, KiteThemeId, SimulationState, SpotConfig, Vec3 } from '../types';
 import { sampleOcean } from '../physics/waves';
+import { solveLineSet } from '../physics/lines';
 import { SkyAndLighting } from './SkyAndLighting';
 import { OceanMesh } from './OceanMesh';
 import { CoastlineMesh } from './CoastlineMesh';
@@ -24,6 +25,10 @@ export class SceneController {
   private readonly spray: SpraySystem;
   private readonly cameraRig: CameraRig;
   private readonly riderVec = new THREE.Vector3();
+  private readonly visualHarnessVec = new THREE.Vector3();
+  private readonly toKiteVec = new THREE.Vector3();
+  private readonly barRightVec = new THREE.Vector3();
+  private readonly worldUpVec = new THREE.Vector3(0, 1, 0);
   private readonly povMount: PovMount = {
     pos: new THREE.Vector3(),
     up: new THREE.Vector3(0, 1, 0),
@@ -133,14 +138,49 @@ export class SceneController {
       this.spray.getWakePoints(),
     );
 
-    this.kiteMesh.update(
-      state.kite,
-      state.lines,
-      state.time,
-      state.rider.harnessPos,
-      sunDir,
-    );
+    // 1. Update rider body/legs first so we get the exact visual harness hook position in world space
     this.riderMesh.update(state.board, state.rider, state.lines, state.time);
+    this.riderMesh.getVisualHarnessPos(this.visualHarnessVec);
+
+    // 2. Anchor the visual control bar cleanly within arm's reach of the rider's actual visual harness hook
+    //    so both hands ALWAYS grip the carbon bar physically (in Chase, Cinematic, AND first-person POV!)
+    this.toKiteVec.set(
+      state.kite.position.x - this.visualHarnessVec.x,
+      state.kite.position.y - this.visualHarnessVec.y,
+      state.kite.position.z - this.visualHarnessVec.z,
+    );
+    if (this.toKiteVec.lengthSq() > 1e-4) {
+      this.toKiteVec.normalize();
+    } else {
+      this.toKiteVec.set(1, 0.5, 0).normalize();
+    }
+    const visualBarReach = 0.40 - state.rider.barSheeting * 0.16; // 0.40m depowered -> 0.24m sheeted in
+    const visualBarCenter: Vec3 = {
+      x: this.visualHarnessVec.x + this.toKiteVec.x * visualBarReach,
+      y: this.visualHarnessVec.y + this.toKiteVec.y * visualBarReach + 0.14,
+      z: this.visualHarnessVec.z + this.toKiteVec.z * visualBarReach,
+    };
+    this.barRightVec.crossVectors(this.toKiteVec, this.worldUpVec);
+    if (this.barRightVec.lengthSq() > 1e-4) {
+      this.barRightVec.normalize();
+    } else {
+      this.barRightVec.set(state.kite.right.x, state.kite.right.y, state.kite.right.z).normalize();
+    }
+    const visualLines = solveLineSet(
+      visualBarCenter,
+      { x: this.barRightVec.x, y: this.barRightVec.y, z: this.barRightVec.z },
+      state.rider.barSteer,
+      state.kite,
+    );
+    const visualHarness: Vec3 = {
+      x: this.visualHarnessVec.x,
+      y: this.visualHarnessVec.y,
+      z: this.visualHarnessVec.z,
+    };
+
+    // 3. Re-solve rider arm IK onto the exact visual bar & update kite/bar/depower rope to match 1:1
+    this.riderMesh.update(state.board, state.rider, visualLines, state.time);
+    this.kiteMesh.update(state.kite, visualLines, state.time, visualHarness, sunDir);
 
     const isPov = this.cameraRig.getMode() === 'pov';
     this.riderMesh.setHeadVisible(!isPov);
@@ -149,7 +189,10 @@ export class SceneController {
     }
 
     const waveAtCam = sampleOcean(this.camera.position.x, this.camera.position.z, state.time, spot);
-    this.cameraRig.update(this.camera, state, waveAtCam.height, dt, isPov ? this.povMount : undefined);
+    const povState = isPov
+      ? { ...state, rider: { ...state.rider, barPos: visualBarCenter, harnessPos: visualHarness } }
+      : state;
+    this.cameraRig.update(this.camera, povState, waveAtCam.height, dt, isPov ? this.povMount : undefined);
 
     this.renderer.render(this.scene, this.camera);
   }
