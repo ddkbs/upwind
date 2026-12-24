@@ -471,12 +471,19 @@ void main() {
     float edgeN = fbmLod(vWorldPos.xz * 0.55 + wD * uTime * 0.4, footprint * 0.55);
     float crestMask = smoothstep(-0.12, 0.32, vWaveHeight + (edgeN - 0.5) * 0.8 + (0.6 - vJacobian) * 0.45);
     float density = clamp((breakLife * 1.9 + 0.5 * trailLife) * (0.75 + 0.6 * capCover), 0.0, 1.0) * crestMask;
-    float lace = fbmLod(vWorldPos.xz * 0.95 - foamDrift, footprint * 0.95) * 0.6
-               + fbmLod(vWorldPos.xz * 2.7 + foamDrift * 0.5 + vec2(3.1, 8.2), footprint * 2.7) * 0.4;
-    lace = clamp((lace - 0.47) * 2.0 + 0.5, 0.0, 1.0);
-    float band = 0.17 + footprint * 0.08;
-    float thrCap = 0.80 - density * 0.34;
-    whitecap = smoothstep(thrCap, thrCap + band, lace) * smoothstep(0.03, 0.2, density) * 0.92;
+    // Streaky lace: noise is stretched along the wind (low frequency downwind, high across) so foam breaks
+    // into fine downwind-trailing filaments instead of round blobs; a second finer layer erodes the edges.
+    vec2 wP = vec2(-wD.y, wD.x);
+    vec2 capUV = vec2(dot(vWorldPos.xz, wD) * 0.30 - uTime * 0.35, dot(vWorldPos.xz, wP) * 3.2);
+    vec2 capUV2 = vec2(dot(vWorldPos.xz, wD) * 0.62 - uTime * 0.5 + 4.3, dot(vWorldPos.xz, wP) * 7.5 + 2.9);
+    float streakFp = footprint * 1.9;
+    float lace = fbmLod(capUV, streakFp) * 0.58 + fbmLod(capUV2, streakFp * 2.4) * 0.42;
+    lace = clamp((lace - 0.47) * 2.2 + 0.5, 0.0, 1.0);
+    // thin the foam toward the lee side of each crest so it trails off downwind and fades softly
+    float crestTrail = smoothstep(-0.1, 0.4, vWaveHeight) * (1.0 - 0.45 * smoothstep(0.5, 1.0, vJacobian));
+    float band = 0.22 + footprint * 0.1;
+    float thrCap = 0.60 - density * 0.26;
+    whitecap = smoothstep(thrCap, thrCap + band, lace) * smoothstep(0.02, 0.18, density) * crestTrail * 0.9;
     whitecap *= 1.0 - smoothstep(450.0, 1000.0, camDist);
   }
 
