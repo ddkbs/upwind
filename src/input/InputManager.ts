@@ -1,6 +1,7 @@
 import type { ControlInput, ControlMode } from '../types';
 import { KeyboardController } from '../physics/controls';
-import { KEY_BINDINGS, type InputAction } from './bindings';
+import { KEY_BINDINGS, resolvePadRotation, type InputAction } from './bindings';
+import { GamepadController, neutralPadFrame } from './gamepad';
 
 export interface InputContext {
   /** True when the rider is clear of the water (from SimulationState.isAirborne). */
@@ -20,12 +21,14 @@ export interface InputManagerOptions {
  */
 export class InputManager {
   private readonly keyboard: KeyboardController;
+  private readonly gamepad: GamepadController;
   private readonly options: InputManagerOptions;
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
 
   constructor(initialMode: ControlMode = 'simple', options: InputManagerOptions = {}) {
     this.keyboard = new KeyboardController(initialMode);
     this.options = options;
+    this.gamepad = new GamepadController();
     this.onKeyDownBound = (e) => this.handleGlobalKey(e);
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', this.onKeyDownBound);
@@ -60,14 +63,51 @@ export class InputManager {
     this.keyboard.triggerRelaunch();
   }
 
+  public isGamepadConnected(): boolean {
+    return this.gamepad.isConnected();
+  }
+
   public update(dt: number, ctx: InputContext = { airborne: false }): ControlInput {
-    return this.keyboard.update(dt, ctx.airborne);
+    const paused = this.keyboard.isPaused();
+    const pad = paused ? neutralPadFrame() : this.gamepad.poll();
+    if (paused) this.gamepad.reset();
+
+    this.keyboard.setExternalSheetRate(pad.intent.sheetRate);
+    const kb = this.keyboard.update(dt, ctx.airborne);
+
+    if (pad.cycleCameraPressed) this.emit('cycleCamera');
+    if (pad.toggleMenuPressed) this.emit('toggleMenu');
+    if (!pad.connected) return kb;
+
+    const i = pad.intent;
+    const rot = resolvePadRotation(ctx.airborne, i.steer, i.rightX, i.rightY);
+    const padSteer = rot.steer;
+    // Keep whichever steer source is deflected further (keyboard stays usable).
+    const steer = Math.abs(padSteer) > Math.abs(kb.steer) ? padSteer : kb.steer;
+    const padCarve = ctx.airborne ? 0 : i.rightX;
+    const edge = Math.abs(padCarve) > Math.abs(kb.edge) ? padCarve : kb.edge;
+    const rollModifier = kb.rollModifier || rot.rollModifier;
+    const pitchFlip = Math.abs(rot.pitchFlip) > Math.abs(kb.pitchFlip) ? rot.pitchFlip : kb.pitchFlip;
+
+    return {
+      ...kb,
+      steer,
+      edge,
+      rollModifier,
+      pitchFlip,
+      jumpHeld: kb.jumpHeld || i.jumpHeld,
+      jumpTriggered: kb.jumpTriggered || pad.jumpReleased,
+      grab: kb.grab !== 'none' ? kb.grab : i.grab,
+      boardThrowTriggered: kb.boardThrowTriggered || pad.boardThrowPressed,
+      jibeTriggered: kb.jibeTriggered || pad.jibePressed,
+    };
   }
 
   public dispose(): void {
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.onKeyDownBound);
     }
+    this.gamepad.dispose();
     this.keyboard.dispose();
   }
 

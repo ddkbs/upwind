@@ -41,6 +41,8 @@ export class KeyboardController {
   private pendingBoardThrowTrigger = false;
   private pendingJibeTrigger = false;
   private paused = false;
+  /** Analog sheet rate (-1..1) fed by other devices; applied each update. */
+  private externalSheetRate = 0;
   private disposed = false;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
@@ -79,6 +81,11 @@ export class KeyboardController {
 
   public triggerRelaunch(): void {
     this.pendingRelaunchTrigger = true;
+  }
+
+  /** Sets the analog sheet rate (-1 out .. +1 in) from non-keyboard devices. */
+  public setExternalSheetRate(rate: number): void {
+    this.externalSheetRate = clamp(rate, -1, 1);
   }
 
   public isPaused(): boolean {
@@ -123,8 +130,9 @@ export class KeyboardController {
     const sheetOut = this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown');
     const pitchFlip = rollModifier ? (sheetIn ? 1 : 0) - (sheetOut ? 1 : 0) : 0;
     const sheetDelta = rollModifier ? 0 : (sheetIn ? 1 : 0) - (sheetOut ? 1 : 0);
-    if (sheetDelta !== 0) {
-      this.targetSheet = clamp(this.targetSheet + sheetDelta * 0.78 * safeDt, MIN_SHEET, MAX_SHEET);
+    const totalSheet = clamp(sheetDelta + this.externalSheetRate, -1, 1);
+    if (totalSheet !== 0) {
+      this.targetSheet = clamp(this.targetSheet + totalSheet * 0.78 * safeDt, MIN_SHEET, MAX_SHEET);
     }
     this.sheet = lerp(this.sheet, this.targetSheet, clamp(safeDt * 11, 0, 1));
 

@@ -5,7 +5,7 @@ import { InputManager } from './input/InputManager';
 import { SceneController } from './scene/SceneController';
 import { loadSavedKiteTheme, saveKiteTheme } from './scene/KiteThemes';
 import { SoundEngine } from './audio/SoundEngine';
-import { Hud } from './ui/Hud';
+import { Hud, type HudMenu } from './ui/Hud';
 
 const CAMERA_CYCLE: readonly CameraMode[] = ['chase', 'cinematic', 'pov', 'kite'];
 
@@ -33,10 +33,15 @@ function bootstrap(): void {
     sceneController?.setCameraMode(CAMERA_CYCLE[nextIdx] ?? 'chase');
   };
   let hudRef: Hud | null = null;
+  let menuOpen: HudMenu = 'none';
   const controls = new InputManager('simple', {
     isBlocked: () => hudRef?.isTutorialOpen() ?? false,
     onAction: (action) => {
       if (action === 'cycleCamera') cycleCamera();
+      else if (action === 'toggleMenu') {
+        menuOpen = menuOpen === 'none' ? 'settings' : 'none';
+        hudRef?.setOpenMenu(menuOpen);
+      }
     },
   });
 
