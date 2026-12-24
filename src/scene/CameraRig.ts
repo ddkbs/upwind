@@ -91,12 +91,14 @@ export class CameraRig {
     if (this.mode === 'chase') {
       // Pull back smoothly during Big Air jumps and Kite Loops
       const airPullback = Math.min(10, Math.max(0, board.heightAboveWater - 0.8) * 1.15);
-      const loopPullback = kite.isLooping ? 4.5 : 0;
+      const loopPullback = kite.isLooping ? 4.0 : 0;
       const pullback = airPullback + loopPullback;
 
-      const upwindDist = 15.5 + pullback * 0.85;
-      const trailDist = 5.4 + pullback * 0.32;
-      const camHeight = 3.8 + Math.max(0, board.heightAboveWater) * 0.45 + pullback * 0.18;
+      // Close enough that rider + board read clearly (~15-20 % of frame height); the pitch below
+      // is solved so the kite canopy still fits at the top of the frame.
+      const upwindDist = 9.0 + pullback * 0.8;
+      const trailDist = 5.0 + pullback * 0.3;
+      const camHeight = 3.3 + Math.max(0, board.heightAboveWater) * 0.45 + pullback * 0.2;
 
       this.desiredPos
         .copy(this.riderPos)
@@ -107,17 +109,43 @@ export class CameraRig {
         waveHeightAtCam + MIN_WAVE_CLEARANCE_M,
       );
 
-      // Look ahead of rider and angled upward toward kite so both rider and full canopy stay framed
-      const kiteLookBlend = kite.isLooping || board.isAirborne ? 0.42 : 0.35;
-      this.desiredTarget
-        .copy(this.riderPos)
-        .lerp(this.kitePos, kiteLookBlend)
-        .addScaledVector(this.boardFwd, 1.8);
-      this.desiredTarget.y = Math.max(this.desiredTarget.y, board.position.y + 2.2);
+      // Look-ahead in travel direction (grows with speed)
+      const lookAhead = 1.2 + Math.min(4.5, board.speedMs * 0.32);
+      this.desiredTarget.copy(this.riderPos).addScaledVector(this.boardFwd, lookAhead);
 
-      desiredFov = 62 + Math.min(8, board.speedMs * 0.3 + pullback * 0.35);
-      posLambda = 4.8;
-      targetLambda = 7.0;
+      desiredFov = 62 + Math.min(10, board.speedMs * 0.38 + pullback * 0.3);
+
+      // Solve pitch: rider sits ~20 % up from the bottom, kite top stays inside the frame
+      const vfov = THREE.MathUtils.degToRad(desiredFov);
+      const dx = this.desiredTarget.x - this.desiredPos.x;
+      const dz = this.desiredTarget.z - this.desiredPos.z;
+      const horiz = Math.max(1, Math.hypot(dx, dz));
+      const riderPitch = Math.atan2(board.position.y + 0.6 - this.desiredPos.y, horiz);
+      const kdx = this.kitePos.x - this.desiredPos.x;
+      const kdz = this.kitePos.z - this.desiredPos.z;
+      const kitePitch = Math.atan2(
+        this.kitePos.y + 2.4 - this.desiredPos.y,
+        Math.max(1, Math.hypot(kdx, kdz)),
+      );
+      const hi = riderPitch + vfov * 0.36;
+      const lo = kitePitch - vfov * 0.42;
+      let pitch = riderPitch + vfov * 0.32;
+      pitch = Math.min(hi, Math.max(lo, pitch)); // rider always wins over the kite
+      // Yaw: swing part-way toward the kite so a crosswind kite does not leave the frame
+      const hfov = 2 * Math.atan(Math.tan(vfov / 2) * (camera.aspect || 1.6));
+      const riderYaw = Math.atan2(dz, dx);
+      let yawDiff = Math.atan2(kdz, kdx) - riderYaw;
+      yawDiff = Math.atan2(Math.sin(yawDiff), Math.cos(yawDiff));
+      const maxYaw = hfov * 0.22;
+      const yaw = riderYaw + Math.max(-maxYaw, Math.min(maxYaw, yawDiff * 0.5));
+      const reach = Math.max(horiz, 8);
+      this.desiredTarget.set(
+        this.desiredPos.x + Math.cos(yaw) * reach,
+        this.desiredPos.y + Math.tan(pitch) * reach,
+        this.desiredPos.z + Math.sin(yaw) * reach,
+      );
+      posLambda = 4.2;
+      targetLambda = 5.5;
     } else if (this.mode === 'cinematic') {
       // Sweeping low-angle surf-drone camera skimming near the ocean surface
       this.cinematicPhase += safeDt * 0.22;
