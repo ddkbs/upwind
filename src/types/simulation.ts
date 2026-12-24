@@ -281,6 +281,33 @@ export interface BoardLanding {
   crashReason: string;
 }
 
+/** Result of the latest recorded landing; stable contract read by the HUD */
+export interface LandingRecord {
+  grade: LandingGrade;
+  /** Label of the trick that was landed (or attempted, on a crash) */
+  trickName: string;
+  /** Points awarded after grade and combo multipliers (0 on a crash) */
+  points: number;
+  heightM: number;
+  airtimeS: number;
+  rotationErrorDeg: number;
+  /** Simulation time (s) at touchdown; set once per landing */
+  t: number;
+}
+
+export interface SessionStats {
+  /** Recorded jump landings (>= 1.5 m peak, or any crash landing) */
+  jumps: number;
+  bestHeightM: number;
+  bestAirtimeS: number;
+  bestTrickPoints: number;
+  crashes: number;
+  /** Total distance travelled (m) */
+  distanceM: number;
+  /** Cumulative progress made against the wind (m) */
+  upwindM: number;
+}
+
 export interface TrickCallout {
   type: TrickType;
   label: string;
@@ -331,6 +358,11 @@ export interface SimulationState {
   currentJumpPeakM: number;
   bestJumpM: number;
   totalScore: number;
+  /** Latest recorded landing, null until the first one */
+  lastLanding: LandingRecord | null;
+  /** Consecutive perfect/clean landings; reset by a sketchy landing or any crash */
+  combo: number;
+  sessionStats: SessionStats;
   /** Normalized 2D wind-window coordinates for HUD radar: x in [-1, 1], y in [0, 1] */
   windWindowPos: { x: number; y: number };
 }

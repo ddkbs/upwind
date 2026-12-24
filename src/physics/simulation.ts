@@ -1,6 +1,9 @@
 import type {
+  BoardLanding,
   ControlInput,
   KiteModelSpec,
+  LandingRecord,
+  SessionStats,
   SimulationState,
   SpotConfig,
   SpotId,
@@ -14,7 +17,7 @@ import { sampleWind } from './wind';
 import { createInitialKiteState, stepKite } from './kite';
 import { solveLineSet } from './lines';
 import { createInitialBoardState, createInitialRiderState, stepBoard } from './board';
-import { evaluateTricks, type TrickTrackingState } from './tricks';
+import { LANDING_POINT_MULTIPLIER, evaluateTricks, type TrickTrackingState } from './tricks';
 import { add, clamp, cross, dot, length, normalize, scale, smoothstep, sub } from './vec3';
 
 export const FIXED_DT = 1 / 120;
@@ -26,6 +29,27 @@ export interface SimulationCallbacks {
   onSplash?: (pos: Vec3, intensity: number) => void;
   onTrickLanded?: (trick: TrickCallout) => void;
   onCrash?: (reason: string) => void;
+  onLanding?: (landing: LandingRecord) => void;
+}
+
+/** A non-crash landing only counts (combo, stats, lastLanding) from this peak height */
+const MIN_RECORDED_JUMP_M = 1.5;
+/** Each consecutive clean-or-better landing adds this much to the next trick's points (max 10 steps) */
+const COMBO_POINT_BONUS = 0.1;
+const MAX_COMBO_BONUS_STEPS = 10;
+/** Ignore position jumps larger than this per step (relaunch, spot reset) for distance stats */
+const MAX_STAT_STEP_M = 5;
+
+function makeSessionStats(): SessionStats {
+  return {
+    jumps: 0,
+    bestHeightM: 0,
+    bestAirtimeS: 0,
+    bestTrickPoints: 0,
+    crashes: 0,
+    distanceM: 0,
+    upwindM: 0,
+  };
 }
 
 function makeTrickTracker(jibeCooldown = 0): TrickTrackingState {
@@ -41,6 +65,7 @@ function makeTrickTracker(jibeCooldown = 0): TrickTrackingState {
     boardThrows: 0,
     jibeCooldown,
     rollSign: 0,
+    airtimeS: 0,
   };
 }
 
@@ -88,10 +113,43 @@ export class KitesurfSimulation {
       currentJumpPeakM: 0,
       bestJumpM: 0,
       totalScore: 0,
+      lastLanding: null,
+      combo: 0,
+      sessionStats: makeSessionStats(),
       windWindowPos: {
         x: clamp(kite.azimuthRad / (Math.PI * 0.5), -1, 1),
         y: clamp(kite.elevationRad / (Math.PI * 0.5), 0, 1),
       },
+    };
+  }
+
+  /**
+   * Builds the HUD landing record for a touchdown, or null when there was none
+   * (or it was only a small hop). Points = trick score x grade multiplier x combo bonus.
+   */
+  private buildLandingRecord(
+    landing: BoardLanding | null,
+    completed: TrickCallout | null,
+    attempted: TrickCallout | null,
+    comboBefore: number,
+    t: number,
+  ): LandingRecord | null {
+    if (!landing) return null;
+    const tracker = this.trickTracker;
+    if (landing.grade !== 'crash' && tracker.peakHeightM < MIN_RECORDED_JUMP_M) return null;
+
+    const comboBonus = 1 + COMBO_POINT_BONUS * Math.min(comboBefore, MAX_COMBO_BONUS_STEPS);
+    const points = completed
+      ? Math.round(completed.score * LANDING_POINT_MULTIPLIER[landing.grade] * comboBonus)
+      : 0;
+    return {
+      grade: landing.grade,
+      trickName: (completed ?? attempted)?.label ?? 'JUMP',
+      points,
+      heightM: Math.round(tracker.peakHeightM * 10) / 10,
+      airtimeS: Math.round((tracker.airtimeS ?? 0) * 100) / 100,
+      rotationErrorDeg: Math.round(landing.rotationErrorDeg * 10) / 10,
+      t,
     };
   }
 
@@ -315,7 +373,17 @@ export class KitesurfSimulation {
       this.trickTracker.jibeCooldown = 1.5;
     }
 
+    // Landing record: read the tracker before it is reset below
+    const landingRecord = this.buildLandingRecord(
+      boardStep.landing,
+      trickRes.completedTrick,
+      trickRes.attemptedTrick ?? null,
+      prevState.combo,
+      nextTime,
+    );
+
     if (board.isAirborne) {
+      this.trickTracker.airtimeS = (this.trickTracker.airtimeS ?? 0) + dt;
       this.trickTracker.wasAirborne = true;
       this.trickTracker.peakHeightM = Math.max(
         this.trickTracker.peakHeightM,
@@ -366,10 +434,46 @@ export class KitesurfSimulation {
       ? Math.max(prevState.currentJumpPeakM, board.heightAboveWater)
       : 0;
 
+    let combo = prevState.combo;
+    let lastLanding = prevState.lastLanding;
+    const stats: SessionStats = { ...prevState.sessionStats };
+
     if (trickRes.completedTrick) {
-      lastTrick = trickRes.completedTrick;
-      totalScore += trickRes.completedTrick.score;
-      this.callbacks.onTrickLanded?.(trickRes.completedTrick);
+      // Jump tricks pay out through the landing grade; other tricks (jibes, slashes) pay as scored
+      const trick = landingRecord
+        ? { ...trickRes.completedTrick, score: landingRecord.points }
+        : trickRes.completedTrick;
+      lastTrick = trick;
+      totalScore += trick.score;
+      this.callbacks.onTrickLanded?.(trick);
+    }
+
+    if (landingRecord) {
+      lastLanding = landingRecord;
+      stats.jumps += 1;
+      stats.bestTrickPoints = Math.max(stats.bestTrickPoints, landingRecord.points);
+      if (landingRecord.grade !== 'crash') {
+        stats.bestHeightM = Math.max(stats.bestHeightM, landingRecord.heightM);
+        stats.bestAirtimeS = Math.max(stats.bestAirtimeS, landingRecord.airtimeS);
+      }
+      combo =
+        landingRecord.grade === 'perfect' || landingRecord.grade === 'clean' ? combo + 1 : 0;
+      this.callbacks.onLanding?.(landingRecord);
+    }
+
+    if (crashedNow) {
+      stats.crashes += 1;
+      combo = 0;
+    }
+
+    const stepDx = board.position.x - prevState.board.position.x;
+    const stepDz = board.position.z - prevState.board.position.z;
+    const stepLen = Math.hypot(stepDx, stepDz);
+    if (stepLen < MAX_STAT_STEP_M) {
+      stats.distanceM += stepLen;
+      const windX = Math.cos(prevState.windDirectionRad);
+      const windZ = Math.sin(prevState.windDirectionRad);
+      stats.upwindM += Math.max(0, -(stepDx * windX + stepDz * windZ));
     }
 
     const actualLandedPeakM = landedCleanly
@@ -400,6 +504,9 @@ export class KitesurfSimulation {
       currentJumpPeakM,
       bestJumpM,
       totalScore,
+      lastLanding,
+      combo,
+      sessionStats: stats,
       windWindowPos: {
         x: clamp(kite.azimuthRad / (Math.PI * 0.5), -1, 1),
         y: clamp(kite.elevationRad / (Math.PI * 0.5), 0, 1),

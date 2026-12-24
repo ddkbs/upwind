@@ -20,11 +20,15 @@ export interface TrickTrackingState {
   boardThrows: number;
   jibeCooldown: number;
   rollSign?: number;
+  /** Seconds spent airborne in the current jump */
+  airtimeS?: number;
 }
 
 export interface TrickEvaluationResult {
   activeTrick: TrickCallout | null;
   completedTrick: TrickCallout | null;
+  /** Trick that was in the air when the landing crashed (for HUD feedback) */
+  attemptedTrick?: TrickCallout | null;
 }
 
 const SINGLE_ROTATION_THRESHOLD_RAD = Math.PI * 1.65;
@@ -345,10 +349,6 @@ export function evaluateTricks(
 
   // Just landed from a jump
   if (prevState.wasAirborne && !board.isAirborne) {
-    if (!landedCleanly) {
-      return { activeTrick: null, completedTrick: null };
-    }
-
     const effectiveRollSign =
       prevState.rollSign !== undefined && prevState.rollSign !== 0
         ? prevState.rollSign
@@ -368,10 +368,11 @@ export function evaluateTricks(
       effectivePitchSign,
     );
 
-    return {
-      activeTrick: null,
-      completedTrick: assembleCallout(components, prevState.peakHeightM, 3.0),
-    };
+    const callout = assembleCallout(components, prevState.peakHeightM, 3.0);
+    if (!landedCleanly) {
+      return { activeTrick: null, completedTrick: null, attemptedTrick: callout };
+    }
+    return { activeTrick: null, completedTrick: callout, attemptedTrick: callout };
   }
 
   // On water: detect completed 180-degree Carving Jibe
