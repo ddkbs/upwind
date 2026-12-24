@@ -1,12 +1,23 @@
 # WORKLOG — UPWIND (Kitesurf Simulator)
 
+## 2026-12-24 (Spiel-Loop, Gamepad, Optik-Pass)
+- **Review-Ergebnis** als Anlass: Sandbox ohne Ziel, Tricks ohne Risiko, Score berechnet aber unsichtbar, ~24 Tasten ohne Gamepad.
+- **Score-HUD**: Score/Combo-Pill, Trick-Toasts (Farbe = Grade, max 3), JUMP/Wipeout-Banner verschwindet jetzt korrekt (war UI-Linger-Timer).
+- **Session-Summary**: Layout B (Vollbild-Board) von David gewählt, a/c entfernt; Tab öffnet, End session speichert Bestwerte pro Spot (`highscores.ts`, localStorage); Mindestwerte, damit "0 m" kein New best ist.
+- **Input-Layer + Gamepad** (`src/input/`): ein InputManager für Tastatur+Pad, Hot-Plug, Deadzones; in der Luft werden A/D, W/S automatisch zu Spin/Flip (eigene `spin`/`flip`-Intents, lenken den Kite nicht mehr mit), Shift nur noch Alias.
+- **Physik-Bug**: Leinenkraft bis 1e36 N, weil ein rückwärts loopender Kite Lift in Bewegungsrichtung bekam und sich aufschaukelte. Fix: Lift bei Rückströmung aus, Aero-Speed weich gesättigt, 5 kN Safety-Clamp; Regressionstest mit 36 Zufallsläufen.
+- **Optik**: echter 4-Leiner (Y-Split 1,8 m über Bar, auch in `lines.ts`), Chase-Cam rahmt Rider (~17 % Bildhöhe) und weitet bei Kite im Zenit, Whitecaps windabhängig ab 10 kt (crest-locked, lacy), Plastik-Streifen entfernt (4 Normal-Oktaven mit fwidth-LOD), Wake als transparente Schaumspur (48 Punkte, ~5 s), weicherer Horizont.
+- **Grafik High/Low** in Settings (Schatten, Pixel-Ratio, Instanzen), localStorage.
+- **Stand**: 103 Tests, tsc, Build grün.
+- **Offen**: Challenges pro Spot ("8 m springen", "720 landen", "500 m upwind"), Slow-Mo-Replay vom besten Sprung, Rocky Coast wirkt silbrig (Himmel/Basisfarbe), Grade-Schwellen per Spielgefühl nachziehen, echten Controller testen, Start-Taste vs. Maus-Menü-Status, Sourcemaps im Release-Build, große Dateien (CoastlineMesh 2,5k, RiderMesh 1,9k, board.step 550 Zeilen) aufteilen.
+
 ## 2026-12-24 (Tricks mit Gewicht & Risiko)
 - **Landing-Grades** (`tricks.ts` `gradeLanding`, `board.ts`): perfect/clean/sketchy/crash aus Rotationsfehler (Roll/Pitch zu 2π, Heading vs. Fahrtrichtung mod 180°, Twin-Tip symmetrisch -> Switch ok) und Aufprall-vy. Grenzen: 12°/28°/55°, vy 9/11,5/15 m/s (Crash bei vy nur bei flachem Aufprall). Sketchy: -30 % Speed, halbe Punkte; perfect x1,5.
 - **Rotation mit Trägheit** (`stepAirRotation`): Winkelgeschwindigkeit baut sich auf (18 rad/s²), rollt nach Loslassen weiter (Dämpfung 2/s ≈ 160° Auslauf), Gegenrichtung bremst (28 rad/s²); kleine Landehilfe nur bei langsamen Spins nahe Vollwinkel. Altes Einrasten auf 2π entfernt.
 - **Pop/Höhe**: eine Formel `computePopVelocity` = Basis 3,6 + Charge 3,8 + Kite-Lift (cap 3,0) + Wellen-Kicker (cap 2,5) = max 12,9 m/s; Kite kann in der Luft max 0,5 g tragen; passiver Kite-Lift gecappt; 0,8 s Landing-Cooldown gegen sofortiges Wiederabheben. Ergebnis: ~8 m bei 20 kt (820 N), max ~15-18 m nur mit viel Wind + Kicker.
 - **Sim-State-Contract** (für HUD): `lastLanding`, `combo`, `totalScore`, `sessionStats`; Punkte = Trickscore x Grade x (1 + 0,1·Combo, max 10).
 - Tests angepasst: Spin-Dauern (Rampe), Jump-Höhen (Pop kleiner), R-mid-throw wartet auf Höhe. **93 Tests** grün.
-- Offen: `kite.pullForce.y` springt in der Luft teils auf >40 kN (Leinen-Spannung beim Absinken) - in kite.ts/lines.ts prüfen; Schwellen (Grades, Combo-Bonus) per Spielgefühl nachziehen.
+- Offen: ~~pullForce-Spikes~~ (behoben, siehe oben); Schwellen (Grades, Combo-Bonus) per Spielgefühl nachziehen.
 
 ## 2026-12-24
 - **Freies 360°-Carven & 180°-Wende / Carving Jibe (`board.ts`, `simulation.ts`, `RiderMesh.ts`)**:
