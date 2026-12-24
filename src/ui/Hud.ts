@@ -1,5 +1,10 @@
 import './styles.css';
 import { TutorialOverlay } from './TutorialOverlay';
+import { ScorePill } from './ScorePill';
+import { TrickFeed } from './TrickFeed';
+import { SummaryPanel, parseSummaryVariant, type SummaryData } from './SummaryPanel';
+import { EMPTY_STATS, type LandingInfo, type SessionExtras, type SessionStats } from './sessionTypes';
+import { findNewBests, loadBests, recordSession, sessionValues } from './highscores';
 import type {
   CameraMode,
   ControlMode,
@@ -22,6 +27,8 @@ export interface HudCallbacks {
   onSoundToggle: (enabled: boolean) => void;
   onResetRider: () => void;
   onTutorialOpenChange?: (open: boolean) => void;
+  /** Fired when the session summary opens or closes (pause input while open). */
+  onSummaryOpenChange?: (open: boolean) => void;
 }
 
 const CAMERA_OPTIONS: ReadonlyArray<{ id: CameraMode; label: string }> = [
@@ -42,8 +49,10 @@ const CONTROL_KEYS: ReadonlyArray<{ keys: string; action: string }> = [
   { keys: 'T', action: 'Board throw & catch' },
   { keys: 'F / G / H', action: 'Board grabs' },
   { keys: 'R / C', action: 'Relaunch / camera' },
+  { keys: 'Tab', action: 'Session summary' },
 ];
 
+const BANNER_LINGER_MS = 1600;
 const WIND_MIN = 10;
 const WIND_MAX = 35;
 
@@ -72,6 +81,14 @@ export class Hud {
   private readonly windValueEl: HTMLSpanElement;
   private readonly bestJumpValueEl: HTMLSpanElement;
   private readonly bannerEl: HTMLDivElement;
+  private readonly scorePill = new ScorePill();
+  private readonly trickFeed = new TrickFeed();
+  private summary: SummaryPanel | null = null;
+  private lastState: (SimulationState & SessionExtras) | null = null;
+  private bestTrick = { name: '', points: 0 };
+  private lastJumpCount = 0;
+  private debugStats: SessionStats | null = null;
+  private debugTotal: number | null = null;
 
   private readonly radarDotEl: SVGCircleElement;
   private readonly radarLineEl: SVGLineElement;
@@ -104,6 +121,7 @@ export class Hud {
   private lastBestJumpText = '';
   private lastBannerText = '';
   private lastBannerVisible = false;
+  private bannerHideAtMs = 0;
   private lastSpotId: SpotId | null = null;
   private lastKiteThemeId: KiteThemeId | null = null;
   private lastCameraMode: CameraMode | null = null;
@@ -140,6 +158,10 @@ export class Hud {
       this.createMetricDivider(),
       jumpMetric.el
     );
+
+    const topLeft = document.createElement('div');
+    topLeft.className = 'hud-top-left';
+    topLeft.append(telemetry, this.scorePill.el);
 
     // 2. Top-center Trick / Crash Banner
     this.bannerEl = document.createElement('div');
@@ -433,6 +455,21 @@ export class Hud {
       this.callbacks.onSoundToggle(!this.soundEnabled);
     });
 
+    const summaryRow = document.createElement('button');
+    summaryRow.type = 'button';
+    summaryRow.className = 'hud-row';
+    const summaryLeft = document.createElement('span');
+    summaryLeft.className = 'hud-row-left';
+    summaryLeft.innerHTML = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13V8.5"/><path d="M8 13V3.5"/><path d="M13 13V6.5"/></svg><span>Session summary</span>`;
+    const summaryKey = document.createElement('span');
+    summaryKey.className = 'hud-row-value';
+    summaryKey.textContent = 'Tab';
+    summaryRow.append(summaryLeft, summaryKey);
+    summaryRow.addEventListener('click', () => {
+      this.setOpenMenu('none');
+      this.openSummary();
+    });
+
     const resetRow = document.createElement('button');
     resetRow.type = 'button';
     resetRow.className = 'hud-row';
@@ -445,7 +482,7 @@ export class Hud {
       this.callbacks.onResetRider();
     });
 
-    actionsGroup.append(this.soundRowEl, resetRow);
+    actionsGroup.append(this.soundRowEl, summaryRow, resetRow);
 
     this.settingsPopoverEl.append(
       spotGroup,
@@ -491,11 +528,19 @@ export class Hud {
       this.controlsPopoverEl
     );
 
-    this.root.append(telemetry, this.bannerEl, radar, this.topRightEl);
+    this.root.append(topLeft, this.bannerEl, this.trickFeed.el, radar, this.topRightEl);
     this.tutorial = new TutorialOverlay(this.root, (open) => {
       this.callbacks.onTutorialOpenChange?.(open);
     });
     container.appendChild(this.root);
+
+    this.summary = new SummaryPanel(this.root, parseSummaryVariant(window.location.search), {
+      onClose: () => this.closeSummary(),
+      onEndSession: () => this.endSession(),
+    });
+    if (import.meta.env.DEV) {
+      (window as unknown as { __upwindHud?: Hud }).__upwindHud = this;
+    }
 
     // Close popovers on outside click or Escape
     this.handleDocPointerDown = (e: PointerEvent) => {
@@ -506,6 +551,14 @@ export class Hud {
       }
     };
     this.handleDocKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Tab' && !e.repeat && !this.summary?.isOpen() && !this.tutorial.isOpen()) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+          e.preventDefault();
+          this.openSummary();
+          return;
+        }
+      }
       if (e.key === 'Escape' && this.openMenu !== 'none') {
         this.setOpenMenu('none');
       }
@@ -516,6 +569,69 @@ export class Hud {
 
   public isTutorialOpen(): boolean {
     return this.tutorial.isOpen();
+  }
+
+  public isSummaryOpen(): boolean {
+    return this.summary?.isOpen() ?? false;
+  }
+
+  public openSummary(): void {
+    if (!this.summary || !this.lastState) return;
+    this.setOpenMenu('none');
+    const wasOpen = this.summary.isOpen();
+    this.summary.show(this.buildSummaryData(this.lastState));
+    if (!wasOpen) this.callbacks.onSummaryOpenChange?.(true);
+  }
+
+  public closeSummary(): void {
+    if (!this.summary?.isOpen()) return;
+    this.summary.hide();
+    this.callbacks.onSummaryOpenChange?.(false);
+  }
+
+  /** Save personal bests for this spot, then start a fresh session. */
+  private endSession(): void {
+    const st = this.lastState;
+    if (st) {
+      const stats = this.currentStats(st);
+      recordSession(st.spotId, sessionValues(stats, this.debugTotal ?? st.totalScore ?? 0));
+    }
+    this.bestTrick = { name: '', points: 0 };
+    this.debugStats = null;
+    this.debugTotal = null;
+    this.closeSummary();
+    this.callbacks.onResetRider();
+  }
+
+  private currentStats(st: SimulationState & SessionExtras): SessionStats {
+    if (this.debugStats) return this.debugStats;
+    if (st.sessionStats) return st.sessionStats;
+    return { ...EMPTY_STATS, bestHeightM: st.bestJumpM };
+  }
+
+  private buildSummaryData(st: SimulationState & SessionExtras): SummaryData {
+    const stats = this.currentStats(st);
+    const total = this.debugTotal ?? st.totalScore ?? 0;
+    const bests = loadBests(st.spotId);
+    const spot = SPOT_LIST.find((sp) => sp.id === st.spotId);
+    return {
+      spotName: spot?.name ?? st.spotId,
+      stats,
+      totalScore: total,
+      bestTrickName: this.bestTrick.name,
+      bests,
+      newBests: findNewBests(sessionValues(stats, total), bests),
+    };
+  }
+
+  /** Dev helpers (exposed as window.__upwindHud in dev builds). */
+  public debugLanding(landing: LandingInfo): void {
+    this.trickFeed.push(landing);
+  }
+
+  public debugSession(stats: SessionStats, totalScore?: number): void {
+    this.debugStats = stats;
+    this.debugTotal = totalScore ?? null;
   }
 
   public setOpenMenu(menu: HudMenu): void {
@@ -536,6 +652,7 @@ export class Hud {
     kiteThemeId: KiteThemeId = DEFAULT_KITE_THEME
   ): void {
     this.soundEnabled = soundEnabled;
+    this.lastState = state as SimulationState & SessionExtras;
 
     // 1. Telemetry pill
     const speedText = `${Math.max(0, state.board.speedKnots).toFixed(1)} kt`;
@@ -558,21 +675,35 @@ export class Hud {
       this.bestJumpValueEl.textContent = bestJumpText;
     }
 
-    // 2. Trick / crash banner
-    let bannerText = '';
+    const extras = state as SimulationState & SessionExtras;
+    this.scorePill.update(extras.totalScore ?? 0, extras.combo ?? 1);
+    this.trickFeed.update(extras.lastLanding);
+    this.trackSession(extras);
+
+    // 2. Trick / crash banner: live while airborne, lingers briefly after, then fades
+    const nowMs = performance.now();
+    const airborne =
+      state.board.isAirborne ||
+      state.rider.posture === 'airborne' ||
+      state.rider.posture === 'grabbing';
+    let liveText = '';
     if (state.rider.posture === 'crashing') {
-      bannerText = 'Wipeout — press R to relaunch';
-    } else if (state.activeTrick) {
-      bannerText = formatTrickBanner(state.activeTrick);
-    } else if (state.lastTrick && state.lastTrick.timeRemaining > 0) {
-      bannerText = formatTrickBanner(state.lastTrick);
+      liveText = 'Wipeout — press R to relaunch';
+    } else if (state.activeTrick && airborne) {
+      liveText = formatTrickBanner(state.activeTrick);
     }
 
-    const bannerVisible = bannerText.length > 0;
-    if (bannerVisible && bannerText !== this.lastBannerText) {
-      this.lastBannerText = bannerText;
-      this.bannerEl.textContent = bannerText;
+    if (liveText) {
+      this.bannerHideAtMs = Infinity;
+      if (liveText !== this.lastBannerText) {
+        this.lastBannerText = liveText;
+        this.bannerEl.textContent = liveText;
+      }
+    } else if (this.bannerHideAtMs === Infinity) {
+      // Live text just ended (landed, or stale callout): start the linger timer
+      this.bannerHideAtMs = nowMs + BANNER_LINGER_MS;
     }
+    const bannerVisible = nowMs < this.bannerHideAtMs;
     if (bannerVisible !== this.lastBannerVisible) {
       this.lastBannerVisible = bannerVisible;
       this.bannerEl.classList.toggle('is-visible', bannerVisible);
@@ -639,10 +770,22 @@ export class Hud {
     }
   }
 
+  private trackSession(extras: SessionExtras): void {
+    const landing = extras.lastLanding;
+    if (landing && landing.grade !== 'crash' && landing.points > this.bestTrick.points) {
+      this.bestTrick = { name: landing.trickName, points: landing.points };
+    }
+    const jumps = extras.sessionStats?.jumps ?? 0;
+    if (jumps < this.lastJumpCount) this.bestTrick = { name: '', points: 0 };
+    this.lastJumpCount = jumps;
+  }
+
   public dispose(): void {
     document.removeEventListener('pointerdown', this.handleDocPointerDown);
     document.removeEventListener('keydown', this.handleDocKeyDown);
     this.tutorial.dispose();
+    this.trickFeed.dispose();
+    this.summary?.dispose();
     this.root.remove();
   }
 

@@ -35,7 +35,7 @@ function bootstrap(): void {
   let hudRef: Hud | null = null;
   let menuOpen: HudMenu = 'none';
   const controls = new InputManager('simple', {
-    isBlocked: () => hudRef?.isTutorialOpen() ?? false,
+    isBlocked: () => (hudRef?.isTutorialOpen() || hudRef?.isSummaryOpen()) ?? false,
     onAction: (action) => {
       if (action === 'cycleCamera') cycleCamera();
       else if (action === 'toggleMenu') {
@@ -72,6 +72,9 @@ function bootstrap(): void {
       sceneController?.resetView();
     },
     onTutorialOpenChange: (open: boolean) => {
+      controls.setPaused(open);
+    },
+    onSummaryOpenChange: (open: boolean) => {
       controls.setPaused(open);
     },
   });
