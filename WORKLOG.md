@@ -1,5 +1,13 @@
 # WORKLOG — UPWIND (Kitesurf Simulator)
 
+## 2026-12-25 (Challenges, Slow-Mo-Replay, Rocky Coast)
+- **Challenges pro Spot** (`src/game/challenges.ts`, Defs in `presets.ts`): je 4, leicht -> schwer (Sandy: 5 m, 300 m upwind, 720, 3x Combo clean+; Rocky: 8 m, 500 m, perfect Backroll, 4x Combo; Lagoon: 360, 400 m, 7 m, perfect 720). HUD-Pill "n/4 challenges" (aufklappbar), Toast bei Abschluss, Block im Summary-Board; localStorage `upwind.challenges.v1`.
+- **Slow-Mo-Replay** (`src/replay/`): Ringpuffer ~12 s, bester Sprung (Score, dann Höhe, >=1,5 m) von Takeoff -0,5 s bis Landung +1 s; 0,3x mit Ease an den Enden, Orbit-Kamera, REPLAY-Pill. `V` / R3 startet, Esc/B/Tap beendet; "Watch best jump" im Summary.
+- **Optik**: Rocky Coast kälter/dunkler (Reflexions-Tint, weniger Fresnel+Glint), Whitecaps als feine windgestreckte Spitze statt Klumpen (`thrCap` 0.60 regelt Menge).
+- Commit-Reihenfolge nachträglich korrigiert (Ocean-Commit hatte Challenge-Presets mitgenommen), jeder Commit typecheckt einzeln.
+- **Stand**: 125 Tests, tsc grün. Noch nicht gepusht (origin/main 52 hinter).
+- **Offen**: Challenge-Ziele Rocky/Lagoon nach Gefühl tunen; Trick-Challenges matchen auf Trick-Namen (Umbenennen in `tricks.ts` bricht sie); Replay nur mit gescriptetem Crash getestet; echter Controller; im Phone-Summary scheint die HUD oben leicht durch.
+
 ## 2026-12-24 (Spiel-Loop, Gamepad, Optik-Pass)
 - **Review-Ergebnis** als Anlass: Sandbox ohne Ziel, Tricks ohne Risiko, Score berechnet aber unsichtbar, ~24 Tasten ohne Gamepad.
 - **Score-HUD**: Score/Combo-Pill, Trick-Toasts (Farbe = Grade, max 3), JUMP/Wipeout-Banner verschwindet jetzt korrekt (war UI-Linger-Timer).
