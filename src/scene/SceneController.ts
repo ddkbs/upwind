@@ -159,6 +159,11 @@ export class SceneController {
     this.cameraRig.setMode(mode);
   }
 
+  /** Slow-mo replay orbit camera: clip progress 0..1, or null to leave it. */
+  public setReplayOrbit(progress: number | null): void {
+    this.cameraRig.setReplayOrbit(progress);
+  }
+
   public getCameraMode(): CameraMode {
     return this.cameraRig.getMode();
   }
@@ -246,7 +251,7 @@ export class SceneController {
     this.riderMesh.update(state.board, state.rider, visualLines, state.time);
     this.kiteMesh.update(state.kite, visualLines, state.time, visualHarness, sunDir);
 
-    const isPov = this.cameraRig.getMode() === 'pov';
+    const isPov = this.cameraRig.getMode() === 'pov' && !this.cameraRig.isReplayOrbit();
     this.riderMesh.setHeadVisible(!isPov);
     if (isPov) {
       this.riderMesh.getPovMount(this.povMount.pos, this.povMount.up, this.povMount.lookHint);

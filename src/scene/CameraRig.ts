@@ -17,6 +17,8 @@ export class CameraRig {
   private mode: CameraMode = 'chase';
   private initialized = false;
   private cinematicPhase = 0;
+  /** Non-null while the slow-mo replay orbit overrides the selected mode (0..1 clip progress). */
+  private replayProgress: number | null = null;
 
   private readonly currentPos = new THREE.Vector3();
   private readonly currentTarget = new THREE.Vector3();
@@ -45,6 +47,15 @@ export class CameraRig {
 
   public getMode(): CameraMode {
     return this.mode;
+  }
+
+  /** Replay orbit camera: pass the clip progress each frame, null to return to the chosen mode. */
+  public setReplayOrbit(progress: number | null): void {
+    this.replayProgress = progress;
+  }
+
+  public isReplayOrbit(): boolean {
+    return this.replayProgress !== null;
   }
 
   /**
@@ -91,7 +102,28 @@ export class CameraRig {
     let posLambda = 5.5;
     let targetLambda = 7.5;
 
-    if (this.mode === 'chase') {
+    const rigidPov = this.mode === 'pov' && this.replayProgress === null;
+
+    if (this.replayProgress !== null) {
+      // Cinematic orbit around the rider: a slow arc from the side, easing upward over the clip
+      const p = this.replayProgress;
+      const vx = board.velocity.x;
+      const vz = board.velocity.z;
+      const heading = Math.hypot(vx, vz) > 1 ? Math.atan2(vz, vx) : board.headingRad;
+      const az = heading + Math.PI * 0.5 + (p - 0.5) * 2.1;
+      const radius = 6.8 + Math.min(3, Math.max(0, board.heightAboveWater) * 0.35);
+      const lift = THREE.MathUtils.smoothstep(p, 0, 1);
+      this.desiredPos.set(
+        this.riderPos.x + Math.cos(az) * radius,
+        this.riderPos.y + 0.2 + lift * 1.3,
+        this.riderPos.z + Math.sin(az) * radius,
+      );
+      this.desiredTarget.copy(this.riderPos);
+      this.desiredTarget.y += 0.25;
+      desiredFov = 50;
+      posLambda = 7.0;
+      targetLambda = 9.0;
+    } else if (this.mode === 'chase') {
       // Pull back smoothly during Big Air jumps and Kite Loops
       const airPullback = Math.min(10, Math.max(0, board.heightAboveWater - 0.8) * 1.15);
       const loopPullback = kite.isLooping ? 4.0 : 0;
@@ -245,12 +277,12 @@ export class CameraRig {
       targetLambda = 5.8;
     }
 
-    if (this.mode !== 'pov') {
+    if (!rigidPov) {
       this.desiredUp.copy(this.worldUp);
     }
 
     // Enforce wave-surface clearance on desired position (tighter in POV so low carves/wipeouts stay attached)
-    const minY = waveHeightAtCam + (this.mode === 'pov' ? 0.28 : MIN_WAVE_CLEARANCE_M);
+    const minY = waveHeightAtCam + (rigidPov ? 0.28 : MIN_WAVE_CLEARANCE_M);
     if (this.desiredPos.y < minY) {
       this.desiredPos.y = minY;
     }
@@ -263,7 +295,7 @@ export class CameraRig {
       this.initialized = true;
     } else {
       // In POV mode, lock camera position rigidly to the body mount (zero trailing lag at high speed!)
-      if (this.mode === 'pov') {
+      if (rigidPov) {
         this.currentPos.copy(this.desiredPos);
       } else {
         this.currentPos.lerp(this.desiredPos, dampFactor(posLambda, safeDt));
@@ -272,7 +304,7 @@ export class CameraRig {
         this.desiredTarget,
         dampFactor(targetLambda, safeDt),
       );
-      this.currentUp.lerp(this.desiredUp, dampFactor(this.mode === 'pov' ? 14.0 : 8.0, safeDt)).normalize();
+      this.currentUp.lerp(this.desiredUp, dampFactor(rigidPov ? 14.0 : 8.0, safeDt)).normalize();
       this.currentFov +=
         (desiredFov - this.currentFov) * dampFactor(5.0, safeDt);
     }
