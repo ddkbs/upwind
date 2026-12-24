@@ -44,4 +44,8 @@ describe('highscores', () => {
     expect(loadBests('x', s).bestHeightM).toBe(0);
     expect(findNewBests({ ...values, bestHeightM: 0 }, loadBests('x', s)).has('bestHeightM')).toBe(false);
   });
+  it('ignores tiny values like 0.3 m upwind', () => {
+    const none = { bestHeightM: 0, bestAirtimeS: 0, bestTrickPoints: 0, totalScore: 0, distanceM: 0, upwindM: 0 };
+    expect(findNewBests({ ...none, upwindM: 0.3, distanceM: 57 }, none)).toEqual(new Set(['distanceM']));
+  });
 });

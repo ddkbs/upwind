@@ -21,6 +21,16 @@ export const BEST_KEYS: readonly BestKey[] = [
   'upwindM',
 ];
 
+/** Smallest value that counts as a best, so "0 m" never shows as a new best. */
+const MIN_BEST: SpotBests = {
+  bestHeightM: 0.5,
+  bestAirtimeS: 0.3,
+  bestTrickPoints: 1,
+  totalScore: 1,
+  distanceM: 10,
+  upwindM: 5,
+};
+
 export const STORAGE_KEY = 'upwind.highscores.v1';
 
 type Store = Record<string, Partial<SpotBests>>;
@@ -87,7 +97,7 @@ export function sessionValues(stats: SessionStats, totalScore: number): SpotBest
 export function findNewBests(values: SpotBests, bests: SpotBests): Set<BestKey> {
   const out = new Set<BestKey>();
   for (const key of BEST_KEYS) {
-    if (values[key] > 0 && values[key] > bests[key]) out.add(key);
+    if (values[key] >= MIN_BEST[key] && values[key] > bests[key]) out.add(key);
   }
   return out;
 }
