@@ -34,6 +34,9 @@ export interface HudCallbacks {
   onTutorialOpenChange?: (open: boolean) => void;
   /** Fired when the session summary opens or closes (pause input while open). */
   onSummaryOpenChange?: (open: boolean) => void;
+  /** Slow-mo replay of the best jump: trigger + availability (button is hidden without a clip). */
+  onWatchReplay?: () => void;
+  hasReplay?: () => boolean;
 }
 
 const CAMERA_OPTIONS: ReadonlyArray<{ id: CameraMode; label: string }> = [
@@ -54,6 +57,7 @@ const CONTROL_KEYS: ReadonlyArray<{ keys: string; action: string }> = [
   { keys: 'T', action: 'Board throw & catch' },
   { keys: 'F / G / H', action: 'Board grabs' },
   { keys: 'R / C', action: 'Relaunch / camera' },
+  { keys: 'V', action: 'Watch best jump' },
   { keys: 'Tab', action: 'Session summary' },
 ];
 
@@ -576,6 +580,7 @@ export class Hud {
     this.summary = new SummaryPanel(this.root, {
       onClose: () => this.closeSummary(),
       onEndSession: () => this.endSession(),
+      onWatchReplay: () => this.callbacks.onWatchReplay?.(),
     });
     if (import.meta.env.DEV) {
       (window as unknown as { __upwindHud?: Hud }).__upwindHud = this;
@@ -661,6 +666,7 @@ export class Hud {
       bests,
       newBests: findNewBests(sessionValues(stats, total), bests),
       challenges: this.challengeSnapshot(st),
+      canReplay: this.callbacks.hasReplay?.() ?? false,
     };
   }
 

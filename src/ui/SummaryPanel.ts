@@ -11,11 +11,15 @@ export interface SummaryData {
   bests: SpotBests;
   newBests: ReadonlySet<BestKey>;
   challenges?: readonly ChallengeProgress[];
+  /** A best-jump clip exists, so the replay button is shown. */
+  canReplay?: boolean;
 }
 
 export interface SummaryCallbacks {
   onClose: () => void;
   onEndSession: () => void;
+  /** Play the slow-mo replay of the best jump. */
+  onWatchReplay?: () => void;
 }
 
 interface Row {
@@ -173,6 +177,14 @@ export class SummaryPanel {
     this.endBtn = el('button', 'sum-btn sum-btn-primary', 'End session');
     this.endBtn.type = 'button';
     this.endBtn.addEventListener('click', () => this.callbacks.onEndSession());
+    if (d.canReplay && this.callbacks.onWatchReplay) {
+      const replayBtn = el('button', 'sum-btn sum-btn-ghost sum-btn-replay');
+      replayBtn.type = 'button';
+      replayBtn.innerHTML =
+        '<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 2.8v10.4a.6.6 0 0 0 .92.5l8-5.2a.6.6 0 0 0 0-1l-8-5.2a.6.6 0 0 0-.92.5Z"/></svg><span>Watch best jump</span>';
+      replayBtn.addEventListener('click', () => this.callbacks.onWatchReplay?.());
+      foot.append(replayBtn);
+    }
     foot.append(this.keepBtn, this.endBtn);
 
     surface.append(head, body, foot);
