@@ -22,6 +22,8 @@ export class CameraRig {
   private readonly currentTarget = new THREE.Vector3();
   private readonly currentUp = new THREE.Vector3(0, 1, 0);
   private currentFov = 58;
+  /** 0..1 smoothed amount the chase cam widens/pulls back so the kite canopy stays in frame. */
+  private frameBlend = 0;
 
   // Scratch vectors to avoid per-frame allocations
   private readonly desiredPos = new THREE.Vector3();
@@ -52,6 +54,7 @@ export class CameraRig {
   public reset(): void {
     this.initialized = false;
     this.cinematicPhase = 0;
+    this.frameBlend = 0;
   }
 
   public update(
@@ -92,10 +95,27 @@ export class CameraRig {
       // Pull back smoothly during Big Air jumps and Kite Loops
       const airPullback = Math.min(10, Math.max(0, board.heightAboveWater - 0.8) * 1.15);
       const loopPullback = kite.isLooping ? 4.0 : 0;
-      const pullback = airPullback + loopPullback;
+      const basePullback = airPullback + loopPullback;
+      const baseFov = 62 + Math.min(10, board.speedMs * 0.38 + basePullback * 0.3);
 
-      // Close enough that rider + board read clearly (~15-20 % of frame height); the pitch below
-      // is solved so the kite canopy still fits at the top of the frame.
+      // Kite framing: measure how much of the frame rider + canopy need from the BASE camera
+      // (independent of the blend itself, so no feedback), then blend toward a wider, pulled-back view.
+      const baseUp = 9.0 + basePullback * 0.8;
+      const baseTrail = 5.0 + basePullback * 0.3;
+      const baseH = 3.3 + Math.max(0, board.heightAboveWater) * 0.45 + basePullback * 0.2;
+      const bx = this.riderPos.x - this.dwDir.x * baseUp - this.boardFwd.x * baseTrail;
+      const bz = this.riderPos.z - this.dwDir.z * baseUp - this.boardFwd.z * baseTrail;
+      const by = Math.max(board.position.y + baseH, waveHeightAtCam + MIN_WAVE_CLEARANCE_M);
+      const rPitch0 = Math.atan2(board.position.y + 0.6 - by, Math.max(1, Math.hypot(this.riderPos.x - bx, this.riderPos.z - bz)));
+      const kPitch0 = Math.atan2(this.kitePos.y + 2.4 - by, Math.max(1, Math.hypot(this.kitePos.x - bx, this.kitePos.z - bz)));
+      const baseV = THREE.MathUtils.degToRad(baseFov);
+      const overflow = (kPitch0 - rPitch0) / baseV - 0.70; // fraction of frame height beyond comfortable
+      const targetBlend = THREE.MathUtils.smoothstep(overflow, 0.0, 0.35);
+      this.frameBlend += (targetBlend - this.frameBlend) * dampFactor(2.2, safeDt);
+      const fb = this.frameBlend;
+
+      const pullback = basePullback + fb * 7.0;
+
       const upwindDist = 9.0 + pullback * 0.8;
       const trailDist = 5.0 + pullback * 0.3;
       const camHeight = 3.3 + Math.max(0, board.heightAboveWater) * 0.45 + pullback * 0.2;
@@ -108,12 +128,11 @@ export class CameraRig {
         board.position.y + camHeight,
         waveHeightAtCam + MIN_WAVE_CLEARANCE_M,
       );
-
       // Look-ahead in travel direction (grows with speed)
       const lookAhead = 1.2 + Math.min(4.5, board.speedMs * 0.32);
       this.desiredTarget.copy(this.riderPos).addScaledVector(this.boardFwd, lookAhead);
 
-      desiredFov = 62 + Math.min(10, board.speedMs * 0.38 + pullback * 0.3);
+      desiredFov = baseFov + fb * (80 - baseFov);
 
       // Solve pitch: rider sits ~20 % up from the bottom, kite top stays inside the frame
       const vfov = THREE.MathUtils.degToRad(desiredFov);
@@ -127,9 +146,9 @@ export class CameraRig {
         this.kitePos.y + 2.4 - this.desiredPos.y,
         Math.max(1, Math.hypot(kdx, kdz)),
       );
-      const hi = riderPitch + vfov * 0.36;
+      const hi = riderPitch + vfov * (0.36 + 0.06 * fb);
       const lo = kitePitch - vfov * 0.42;
-      let pitch = riderPitch + vfov * 0.32;
+      let pitch = riderPitch + vfov * (0.32 + 0.1 * fb);
       pitch = Math.min(hi, Math.max(lo, pitch)); // rider always wins over the kite
       // Yaw: swing part-way toward the kite so a crosswind kite does not leave the frame
       const hfov = 2 * Math.atan(Math.tan(vfov / 2) * (camera.aspect || 1.6));
