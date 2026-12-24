@@ -2,10 +2,11 @@
 import type { CameraMode, ControlMode, KiteThemeId, SpotId } from './types';
 import { KitesurfSimulation } from './physics/simulation';
 import { InputManager } from './input/InputManager';
-import { SceneController } from './scene/SceneController';
+import { SceneController, type QualityLevel } from './scene/SceneController';
 import { loadSavedKiteTheme, saveKiteTheme } from './scene/KiteThemes';
 import { SoundEngine } from './audio/SoundEngine';
 import { Hud, type HudMenu } from './ui/Hud';
+import { loadSavedQuality, saveQuality } from './ui/graphicsPref';
 
 const CAMERA_CYCLE: readonly CameraMode[] = ['chase', 'cinematic', 'pov', 'kite'];
 
@@ -27,6 +28,8 @@ function bootstrap(): void {
 
   const initialKiteTheme = loadSavedKiteTheme();
   sceneController = new SceneController(root, sim.getSpot(), initialKiteTheme);
+  const initialQuality = loadSavedQuality();
+  if (initialQuality !== sceneController.getQuality()) sceneController.setQuality(initialQuality);
   const cycleCamera = (): void => {
     const current = sceneController?.getCameraMode() ?? 'chase';
     const nextIdx = (CAMERA_CYCLE.indexOf(current) + 1) % CAMERA_CYCLE.length;
@@ -63,6 +66,10 @@ function bootstrap(): void {
     onCameraModeChange: (mode: CameraMode) => {
       sceneController?.setCameraMode(mode);
     },
+    onQualityChange: (level: QualityLevel) => {
+      sceneController?.setQuality(level);
+      saveQuality(level);
+    },
     onSoundToggle: (enabled: boolean) => {
       sound.setEnabled(enabled);
     },
@@ -79,6 +86,7 @@ function bootstrap(): void {
     },
   });
   hudRef = hud;
+  hud.setQuality(initialQuality);
 
   // Clean animation loop
   let lastTimeMs = performance.now();

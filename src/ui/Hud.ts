@@ -13,6 +13,7 @@ import type {
   SpotId,
   TrickCallout,
 } from '../types';
+import type { QualityLevel } from '../scene/SceneController';
 import { SPOT_LIST } from '../spots/presets';
 import { DEFAULT_KITE_THEME, KITE_THEMES, KITE_THEME_LIST } from '../scene/KiteThemes';
 
@@ -24,6 +25,7 @@ export interface HudCallbacks {
   onWindChange: (windKnots: number) => void;
   onControlModeChange: (mode: ControlMode) => void;
   onCameraModeChange: (mode: CameraMode) => void;
+  onQualityChange: (level: QualityLevel) => void;
   onSoundToggle: (enabled: boolean) => void;
   onResetRider: () => void;
   onTutorialOpenChange?: (open: boolean) => void;
@@ -105,6 +107,7 @@ export class Hud {
   private readonly kiteThemeNameEl: HTMLSpanElement;
   private readonly cameraButtons = new Map<CameraMode, HTMLButtonElement>();
   private readonly controlModeButtons = new Map<ControlMode, HTMLButtonElement>();
+  private readonly qualityButtons = new Map<QualityLevel, HTMLButtonElement>();
   private readonly windSliderEl: HTMLInputElement;
   private readonly windSliderFillEl: HTMLDivElement;
   private readonly windSliderValEl: HTMLSpanElement;
@@ -417,6 +420,34 @@ export class Hud {
     segWrap.appendChild(seg);
     controlsGroup.append(controlsLabel, segWrap);
 
+    // Graphics quality segmented pill
+    const graphicsGroup = document.createElement('div');
+    graphicsGroup.className = 'hud-group';
+    const graphicsLabel = document.createElement('div');
+    graphicsLabel.className = 'hud-group-label';
+    graphicsLabel.textContent = 'Graphics';
+    const gfxWrap = document.createElement('div');
+    gfxWrap.className = 'hud-segment-wrap';
+    const gfxSeg = document.createElement('div');
+    gfxSeg.className = 'hud-segment';
+    for (const opt of [
+      { id: 'high' as QualityLevel, label: 'High' },
+      { id: 'low' as QualityLevel, label: 'Low' },
+    ]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hud-segment-btn';
+      btn.textContent = opt.label;
+      btn.addEventListener('click', () => {
+        this.setQuality(opt.id);
+        this.callbacks.onQualityChange(opt.id);
+      });
+      this.qualityButtons.set(opt.id, btn);
+      gfxSeg.appendChild(btn);
+    }
+    gfxWrap.appendChild(gfxSeg);
+    graphicsGroup.append(graphicsLabel, gfxWrap);
+
     // Camera group
     const cameraGroup = document.createElement('div');
     cameraGroup.className = 'hud-group';
@@ -492,6 +523,8 @@ export class Hud {
       windBlock,
       this.createDivider(),
       controlsGroup,
+      this.createDivider(),
+      graphicsGroup,
       this.createDivider(),
       cameraGroup,
       this.createDivider(),
@@ -632,6 +665,14 @@ export class Hud {
   public debugSession(stats: SessionStats, totalScore?: number): void {
     this.debugStats = stats;
     this.debugTotal = totalScore ?? null;
+  }
+
+  /** Reflect the active graphics preset in the settings control. */
+  public setQuality(level: QualityLevel): void {
+    for (const [id, btn] of this.qualityButtons) {
+      btn.classList.toggle('is-active', id === level);
+      btn.setAttribute('aria-pressed', String(id === level));
+    }
   }
 
   public setOpenMenu(menu: HudMenu): void {
