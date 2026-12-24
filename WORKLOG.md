@@ -18,7 +18,12 @@
   - **5 Kite-Colorways** live im Clay-Settings-Menü wählbar (glossy Clay-Marble-Swatches, `localStorage`-persistiert), Standard: **Stealth Black** (matte Carbon/Obsidian-Canopy mit 1024 px Ripstop + 128 px Weave-Bump-Map, glänzende Carbon/Aluula-Leading-Edge, Titan-Nahtringe, Scalloped Trailing Edge, Bridle-Pulleys).
   - **Critical 3D Realism Critic**: Echtes 3D-Harness-zu-Bar-Rig (Chicken Loop, QR-Cuff, Swivel, 3D-Depower-Rope & Trim-Cleat), tieferer Ozean-Wellental-AO + Kapillar-Glints + türkiser Schaum-Übergang, glatte Küstenklippen ohne `flatShading`.
   - **Browser-QA**: 0 Konsolen-/Shader-Fehler; Bar + Chicken Loop + Depower-Rope 1:1 am visuellen Trapez-Haken verankert (Hände greifen die Bar jetzt ohne Lücke), POV-Nachziehlag entfernt (`currentPos.copy(desiredPos)`), Kamera vor Halskragen platziert (kein Torso-Clipping) und Blickwinkel auf Bar + Wellen + Kite geankert.
-- **Verifikation**: `npm run build` + **51/51 Vitest-Tests** grün, Clay-HUD-Controls & `README.md` aktualisiert.
+- **QA Bug-Hunter & Publish-Readiness (`731e299`, `f8351a6`, `f92b2a0`, `3a3d45b`)**:
+  - Echten Wake-Bug behoben (`OceanMesh` lud die 16 ältesten statt neuesten Wake-Punkte); Spray & Kamera resetten sauber bei Spot-Wechsel/Reset; Tutorial & Slider blocken Spieltasten sauber; `dt=NaN`-Guard + `±720 m` Bucht-Grenze + Web-Audio-`visibilitychange`-Härtung (**54/54 Tests** grün).
+  - Publish-Polish: Stealth-Black/Core-Yellow SVG-Favicon, Meta-/OG-Tags, Full-Viewport-CSS-Reset (kein 8 px Margin/Scrollbar), `base: './'` und `vendor-three` Chunk-Split.
+- **Fotorealistischer Strand & Küsten-Overhaul (`CoastlineMesh.ts`, `SceneController.ts`)**:
+  - Custom GLSL Nasssand-Spiegel-Swash-Shader (Schlick-Fresnel, GGX-Glanz, animierte Swash-Wasserlinie, windgeriffelte goldene Dünen, Quarz-Mikroglitzern, ±1600 m Küste), ~460 im Wind wippende Dünengras-Büschel, 4 geparkte LEI-Kites am Strand, dynamische Windfahnen, Dünenzaun, Treibholz, Kite-Club-Strandhütte mit Windsack, Basalt-Klippen-Shader + Leuchtturm (*Rocky Coast*) und Kaustik-Lagune + Palmen (*Lagoon Reef*). Live-Browser-QA aller 3 Spots mit 0 Konsolen-/Shader-Fehlern bestanden.
+- **Verifikation**: `npm run build` + **54/54 Vitest-Tests** grün, Clay-HUD-Controls & `README.md` aktualisiert.
 
 ## 2026-12-23
 - **Projektstart & Architektur-Entscheidung**: Three.js + TypeScript + Vite + Vitest + Custom GLSL Ocean Shader statt Unreal Engine 5 gewählt (UE5 nicht installiert + binäre `.uasset`-Dateien blockieren parallele Subagents, atomare Commits und Physik-Unit-Tests).
