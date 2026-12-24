@@ -42,6 +42,54 @@ export const POP_KITE_LIFT_CAP_MS = 3.0;
 /** Vertical speed (m/s) per m/s of forward speed up a wave face (times sin of slope) */
 export const POP_WAVE_KICK_GAIN = 0.9;
 export const POP_WAVE_KICK_CAP_MS = 2.5;
+// --- Air rotation (spins / saltos) ---------------------------------------------
+// Input sets a target angular velocity; the rider reaches it with AIR_SPIN_ACCEL,
+// keeps coasting when the key is released (only AIR_SPIN_DAMPING slows it) and can
+// stop it early by pushing the opposite way (AIR_SPIN_BRAKE). Release roughly
+// 150-170 deg before the landing orientation, or tap the opposite key, to stick it.
+export const AIR_ROLL_MAX_RATE = 6.2;
+export const AIR_PITCH_MAX_RATE = 7.4;
+/** Yaw turns together with the spin (board rotates with the rider) */
+export const AIR_YAW_PER_ROLL = 7.6 / 6.2;
+export const AIR_SPIN_ACCEL = 18;
+export const AIR_SPIN_BRAKE = 28;
+export const AIR_SPIN_DAMPING = 2.0;
+/** Slow spins near a full turn are gently pulled onto it (spotting the landing) */
+const AIR_SPIN_ASSIST_WINDOW_RAD = 0.5;
+const AIR_SPIN_ASSIST_MAX_RATE = 1.6;
+const AIR_SPIN_ASSIST_GAIN = 3.0;
+
+/**
+ * Advances one air-rotation axis with ramp-up and inertia.
+ * `axisInput` in [-1, 1] (0 when the key is released), returns new angle and rate.
+ */
+export function stepAirRotation(
+  angleRad: number,
+  rateRadS: number,
+  axisInput: number,
+  maxRate: number,
+  dt: number,
+): { angleRad: number; rateRadS: number } {
+  let rate = rateRadS;
+  if (Math.abs(axisInput) > 0.08) {
+    const target = axisInput * maxRate;
+    const braking = rate * target < 0 || Math.abs(target) < Math.abs(rate);
+    const accel = braking ? AIR_SPIN_BRAKE : AIR_SPIN_ACCEL;
+    rate += clamp(target - rate, -accel * dt, accel * dt);
+  } else {
+    rate *= Math.exp(-AIR_SPIN_DAMPING * dt);
+  }
+  let angle = angleRad + rate * dt;
+
+  if (Math.abs(axisInput) <= 0.08 && Math.abs(rate) < AIR_SPIN_ASSIST_MAX_RATE) {
+    const nearest = Math.round(angle / TWO_PI) * TWO_PI;
+    if (Math.abs(nearest - angle) < AIR_SPIN_ASSIST_WINDOW_RAD) {
+      angle = lerp(angle, nearest, clamp(dt * AIR_SPIN_ASSIST_GAIN, 0, 1));
+    }
+  }
+  return { angleRad: angle, rateRadS: rate };
+}
+
 /** Vertical speed (m/s) of a passive kite-lift launch before its capped excess-pull term */
 const PASSIVE_LIFT_BASE_MS = 2.4;
 /** Largest share of gravity the kite may cancel while the rider is airborne */
@@ -151,6 +199,8 @@ export function createInitialRiderState(board: BoardState): RiderState {
     airPitchRad: 0,
     airYawRad: 0,
     airRollRad: 0,
+    airRollRateRadS: 0,
+    airPitchRateRadS: 0,
     boardOff: createAttachedBoardOffState(),
     crashTimer: 0,
     crashReason: '',
@@ -312,6 +362,8 @@ export function stepBoard(
         airPitchRad: 0,
         airYawRad: 0,
         airRollRad: 0,
+        airRollRateRadS: 0,
+        airPitchRateRadS: 0,
         boardOff: createAttachedBoardOffState(),
         crashTimer: 0,
         crashReason: '',
@@ -378,6 +430,8 @@ export function stepBoard(
         airPitchRad: lerp(rider.airPitchRad, 0, clamp(safeDt * 6, 0, 1)),
         airYawRad: lerp(rider.airYawRad, 0, clamp(safeDt * 6, 0, 1)),
         airRollRad: lerp(rider.airRollRad, 0, clamp(safeDt * 6, 0, 1)),
+        airRollRateRadS: 0,
+        airPitchRateRadS: 0,
         boardOff: createAttachedBoardOffState(),
         crashTimer: nextTimer,
         crashReason: recovered ? '' : rider.crashReason,
@@ -422,6 +476,8 @@ export function stepBoard(
   let airPitchRad = rider.airPitchRad;
   let airYawRad = rider.airYawRad;
   let airRollRad = rider.airRollRad;
+  let airRollRateRadS = rider.airRollRateRadS;
+  let airPitchRateRadS = rider.airPitchRateRadS;
   let boardOff: BoardOffState = rider.boardOff;
   let popCharge = rider.popCharge;
   let landingCooldownS = Math.max(0, rider.landingCooldownS - safeDt);
@@ -490,6 +546,8 @@ export function stepBoard(
           airPitchRad,
           airYawRad,
           airRollRad,
+          airRollRateRadS: 0,
+          airPitchRateRadS: 0,
           boardOff,
           crashTimer,
           crashReason: activeCrashReason,
@@ -518,6 +576,8 @@ export function stepBoard(
     airPitchRad = 0;
     airYawRad = 0;
     airRollRad = 0;
+    airRollRateRadS = 0;
+    airPitchRateRadS = 0;
     grab = 'none';
     boardOff = createAttachedBoardOffState();
     jibeTimer = 0;
@@ -826,22 +886,16 @@ export function stepBoard(
     posY += vy * safeDt;
     posZ = Math.max(spot.shoreZ + SHORE_BUFFER_M, posZ + vz * safeDt);
 
-    // Airborne rotations: fast 360/720/1080 spins (Shift+A/D) & true inverted saltos (Shift+W/S)
-    if (input.rollModifier) {
-      if (Math.abs(input.steer) > 0.08) {
-        airRollRad += input.steer * 6.2 * safeDt;
-        airYawRad += input.steer * 7.6 * safeDt;
-      }
-      if (Math.abs(input.pitchFlip) > 0.08) {
-        airPitchRad += input.pitchFlip * 7.4 * safeDt;
-      }
-    } else {
-      // Release Shift to spot & gently settle toward nearest full 2*PI landing orientation
-      const nearestRoll = Math.round(airRollRad / TWO_PI) * TWO_PI;
-      const nearestPitch = Math.round(airPitchRad / TWO_PI) * TWO_PI;
-      airRollRad = lerp(airRollRad, nearestRoll, clamp(safeDt * 2.8, 0, 1));
-      airPitchRad = lerp(airPitchRad, nearestPitch, clamp(safeDt * 2.8, 0, 1));
-    }
+    // Airborne rotations (Shift + A/D spins, Shift + W/S saltos) with ramp-up and inertia
+    const spinAxis = input.rollModifier ? input.steer : 0;
+    const flipAxis = input.rollModifier ? input.pitchFlip : 0;
+    const roll = stepAirRotation(airRollRad, airRollRateRadS, spinAxis, AIR_ROLL_MAX_RATE, safeDt);
+    airRollRad = roll.angleRad;
+    airRollRateRadS = roll.rateRadS;
+    airYawRad += airRollRateRadS * AIR_YAW_PER_ROLL * safeDt;
+    const flip = stepAirRotation(airPitchRad, airPitchRateRadS, flipAxis, AIR_PITCH_MAX_RATE, safeDt);
+    airPitchRad = flip.angleRad;
+    airPitchRateRadS = flip.rateRadS;
 
     // Detached Board-Off / Board-Throw & Catch (T / B key while airborne)
     const currentAirHeight = posY - wave.height;
@@ -947,6 +1001,8 @@ export function stepBoard(
       airPitchRad,
       airYawRad,
       airRollRad,
+      airRollRateRadS,
+      airPitchRateRadS,
       boardOff,
       crashTimer,
       crashReason: activeCrashReason,

@@ -247,6 +247,9 @@ export interface RiderState {
   airPitchRad: number;
   airYawRad: number;
   airRollRad: number;
+  /** Airborne angular velocities (rad/s): spins build up and coast, they do not stop with the key */
+  airRollRateRadS: number;
+  airPitchRateRadS: number;
   /** Detached board-off / board-throw state while airborne */
   boardOff: BoardOffState;
   /** Seconds remaining in wipeout/crash state */

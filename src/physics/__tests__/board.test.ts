@@ -6,6 +6,9 @@ import {
   POP_CHARGE_GAIN_MS,
   POP_KITE_LIFT_CAP_MS,
   POP_WAVE_KICK_CAP_MS,
+  AIR_ROLL_MAX_RATE,
+  AIR_SPIN_DAMPING,
+  stepAirRotation,
   RIDER_MASS_KG,
   computePopVelocity,
   createInitialBoardState,
@@ -556,6 +559,73 @@ describe('board hydrodynamics, wave riding, jumping, and crashes', () => {
       expect(computePopVelocity(1, 99999, 40, 1.0)).toBeCloseTo(maxVy, 6);
       expect(computePopVelocity(0, 0, 10, 0)).toBeCloseTo(POP_BASE_MS, 6);
       expect(maxVy).toBeLessThan(13.5);
+    });
+  });
+
+  describe('air rotation inertia', () => {
+    const DT = 1 / 60;
+
+    it('ramps up to full spin rate instead of snapping to it', () => {
+      let st = { angleRad: 0, rateRadS: 0 };
+      st = stepAirRotation(st.angleRad, st.rateRadS, 1, AIR_ROLL_MAX_RATE, DT);
+      expect(st.rateRadS).toBeGreaterThan(0);
+      expect(st.rateRadS).toBeLessThan(AIR_ROLL_MAX_RATE * 0.25);
+      for (let i = 0; i < 60; i++) st = stepAirRotation(st.angleRad, st.rateRadS, 1, AIR_ROLL_MAX_RATE, DT);
+      expect(st.rateRadS).toBeCloseTo(AIR_ROLL_MAX_RATE, 3);
+    });
+
+    it('keeps spinning after the key is released and only slowly loses speed', () => {
+      let st = { angleRad: 0, rateRadS: AIR_ROLL_MAX_RATE };
+      for (let i = 0; i < 6; i++) st = stepAirRotation(st.angleRad, st.rateRadS, 0, AIR_ROLL_MAX_RATE, DT);
+      // 0.1 s after release the rider is still rotating at > 75% of full rate
+      expect(st.rateRadS).toBeGreaterThan(AIR_ROLL_MAX_RATE * 0.75);
+      let coast = 0;
+      st = { angleRad: 0, rateRadS: AIR_ROLL_MAX_RATE };
+      for (let i = 0; i < 300; i++) {
+        st = stepAirRotation(st.angleRad, st.rateRadS, 0, AIR_ROLL_MAX_RATE, DT);
+        coast = st.angleRad;
+      }
+      // coasts roughly rate / damping radians (~half a turn+), not zero and not forever
+      expect(coast).toBeGreaterThan(1.5);
+      expect(coast).toBeLessThan((AIR_ROLL_MAX_RATE / AIR_SPIN_DAMPING) * 1.4);
+    });
+
+    it('counter-rotation brakes much faster than coasting', () => {
+      let coast = { angleRad: 0, rateRadS: AIR_ROLL_MAX_RATE };
+      let brake = { angleRad: 0, rateRadS: AIR_ROLL_MAX_RATE };
+      for (let i = 0; i < 12; i++) {
+        coast = stepAirRotation(coast.angleRad, coast.rateRadS, 0, AIR_ROLL_MAX_RATE, DT);
+        brake = stepAirRotation(brake.angleRad, brake.rateRadS, -1, AIR_ROLL_MAX_RATE, DT);
+      }
+      expect(brake.rateRadS).toBeLessThan(coast.rateRadS - 3);
+    });
+
+    it('stepBoard: releasing Shift mid-spin does not stop the roll instantly', () => {
+      const kite = makeKite({ x: 120, y: 300, z: 200 });
+      let board = {
+        ...createInitialBoardState(spot),
+        position: { x: 0, y: 14, z: spot.shoreZ + 85 },
+        velocity: { x: 4, y: 4, z: 6 },
+        isAirborne: true,
+        heightAboveWater: 14,
+      };
+      let rider: RiderState = { ...createInitialRiderState(board), posture: 'airborne' };
+      const spin = { ...createDefaultControlInput('pro'), rollModifier: true, steer: 1 };
+      for (let i = 0; i < 30; i++) {
+        const res = stepBoard(board, rider, kite, FLAT_WAVE, spin, spot.windDirectionRad, spot, DT);
+        board = res.board;
+        rider = res.rider;
+      }
+      const angleAtRelease = rider.airRollRad;
+      expect(rider.airRollRateRadS).toBeGreaterThan(AIR_ROLL_MAX_RATE * 0.9);
+      const idle = createDefaultControlInput('pro');
+      for (let i = 0; i < 12; i++) {
+        const res = stepBoard(board, rider, kite, FLAT_WAVE, idle, spot.windDirectionRad, spot, DT);
+        board = res.board;
+        rider = res.rider;
+      }
+      expect(rider.airRollRad - angleAtRelease).toBeGreaterThan(0.8);
+      expect(rider.airRollRateRadS).toBeGreaterThan(AIR_ROLL_MAX_RATE * 0.4);
     });
   });
 });
