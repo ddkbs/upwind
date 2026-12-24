@@ -14,6 +14,10 @@
   - Kopf-Mesh wird im POV-Modus ausgeblendet; Kamera sitzt leicht zurückversetzt direkt im Körper (`getPovMount`, Near-Plane `0.07`, GoPro-SuperView `88°–94°` FOV), sodass Schultern, Arme, Bar, Beine, Twin-Tip und Board-Throws im Blickfeld bleiben und sich der Horizont bei Saltos & 360°/720° körperfest mitdreht.
 - **Clay Onboarding-Tutorial (`TutorialOverlay.ts`, `Hud.ts`, `styles.css`)**:
   - Kurzes 3-Schritte-Tutorial im Clay-Stil beim ersten Webseiten-Besuch (`localStorage`), per `Enter`/`Esc` bedienbar und jederzeit über `? → Replay tutorial` erneut abrufbar.
+- **Personalisierbarer Stealth-Black-Kite & 3D-Realismus-Critic (`KiteThemes.ts`, `KiteMesh.ts`, `OceanMesh.ts`, `CoastlineMesh.ts`, `Hud.ts`)**:
+  - **5 Kite-Colorways** live im Clay-Settings-Menü wählbar (glossy Clay-Marble-Swatches, `localStorage`-persistiert), Standard: **Stealth Black** (matte Carbon/Obsidian-Canopy mit 1024 px Ripstop + 128 px Weave-Bump-Map, glänzende Carbon/Aluula-Leading-Edge, Titan-Nahtringe, Scalloped Trailing Edge, Bridle-Pulleys).
+  - **Critical 3D Realism Critic**: Echtes 3D-Harness-zu-Bar-Rig (Chicken Loop, QR-Cuff, Swivel, 3D-Depower-Rope & Trim-Cleat), tieferer Ozean-Wellental-AO + Kapillar-Glints + türkiser Schaum-Übergang, glatte Küstenklippen ohne `flatShading`.
+  - **Browser-QA**: 0 Konsolen-/Shader-Fehler; POV-Mount nach Screenshot-Fund sauber nach vorn auf Stirnhöhe (`(0, 0.29, -0.06)`) verschoben, sodass kein Torso-Halsring mehr ins Bild clippt.
 - **Verifikation**: `npm run build` + **51/51 Vitest-Tests** grün, Clay-HUD-Controls & `README.md` aktualisiert.
 
 ## 2026-12-23
