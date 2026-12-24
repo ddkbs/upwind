@@ -10,6 +10,10 @@
   - **`Shift + W/S`**: Echte Kopf-über-Kopf Frontflip-/Backflip-Saltos & Double Saltos (inkl. kompaktem 3D-Salto-Tuck).
 - **Board-Off / Board-Throw & Catch (`T` / `B`)**:
   - Abgekoppelte 3D-Board-Physik & -Animation (`twinTipGroup` löst sich von den Füßen, fliegt in einer 1,15 s Parabel mit 720°-Spin vor dem Kiter, freie Bein-Kick-Pose + Greif-Arm-IK beim Abwurf & Fangen). Landen ohne gefangenes Board führt realistisch zum Wipeout (`Landed without board`).
+- **Echte First-Person-POV-Kamera (`RiderMesh.ts`, `CameraRig.ts`, `SceneController.ts`)**:
+  - Kopf-Mesh wird im POV-Modus ausgeblendet; Kamera sitzt leicht zurückversetzt direkt im Körper (`getPovMount`, Near-Plane `0.07`, GoPro-SuperView `88°–94°` FOV), sodass Schultern, Arme, Bar, Beine, Twin-Tip und Board-Throws im Blickfeld bleiben und sich der Horizont bei Saltos & 360°/720° körperfest mitdreht.
+- **Clay Onboarding-Tutorial (`TutorialOverlay.ts`, `Hud.ts`, `styles.css`)**:
+  - Kurzes 3-Schritte-Tutorial im Clay-Stil beim ersten Webseiten-Besuch (`localStorage`), per `Enter`/`Esc` bedienbar und jederzeit über `? → Replay tutorial` erneut abrufbar.
 - **Verifikation**: `npm run build` + **51/51 Vitest-Tests** grün, Clay-HUD-Controls & `README.md` aktualisiert.
 
 ## 2026-12-23
