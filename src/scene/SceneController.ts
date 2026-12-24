@@ -143,6 +143,14 @@ export class SceneController {
       skyColors.zenith,
       this.spray.getWakePoints(),
     );
+    this.coastline.update(
+      state.time,
+      state.windDirectionRad,
+      state.windKnots,
+      sunDir,
+      skyColors.horizon,
+      skyColors.zenith,
+    );
 
     // 1. Update rider body/legs first so we get the exact visual harness hook position in world space
     this.riderMesh.update(state.board, state.rider, state.lines, state.time);
