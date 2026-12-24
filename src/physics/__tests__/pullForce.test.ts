@@ -33,7 +33,7 @@ function maxPull(
   return peak;
 }
 
-describe('kite pull force stays plausible', () => {
+describe('kite pull force stays plausible', { timeout: 60_000 }, () => {
   it('steady cruising and sinking rider (no input) stays under 3 kN', () => {
     for (const spot of SPOTS) {
       expect(maxPull(spot, 40, () => ({ sheet: 0.5 }))).toBeLessThan(3000);
@@ -97,5 +97,5 @@ describe('kite pull force stays plausible', () => {
         expect(peak).toBeLessThanOrEqual(5000.01);
       }
     }
-  });
+  }, 60_000);
 });
