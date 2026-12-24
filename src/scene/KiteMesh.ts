@@ -1,10 +1,15 @@
 import * as THREE from 'three';
-import type { KiteModelSpec, KiteState, LineSetState, Vec3 } from '../types';
+import type { KiteModelSpec, KiteState, KiteThemeId, LineSetState, Vec3 } from '../types';
 import { CORE_XR_10M } from '../physics/kiteSpec';
+import { DEFAULT_KITE_THEME, KITE_THEMES, type KiteTheme } from './KiteThemes';
 
-const CANOPY_SPAN_SEGS = 44;
-const CANOPY_CHORD_SEGS = 14;
+const CANOPY_SPAN_SEGS = 60;
+const CANOPY_CHORD_SEGS = 16;
 const STRUT_S_POSITIONS = [-0.68, -0.34, 0, 0.34, 0.68] as const;
+const SCALLOP_STATIONS = [-1, -0.68, -0.34, 0, 0.34, 0.68, 1] as const;
+const LE_SEAM_S_POSITIONS = [
+  -0.85, -0.68, -0.51, -0.34, -0.17, 0, 0.17, 0.34, 0.51, 0.68, 0.85,
+] as const;
 const MAX_ARCH_THETA = Math.PI * 0.44;
 const LINE_VERTS = 10;
 const BAR_WIDTH_M = 0.52;
@@ -18,7 +23,27 @@ interface CanopyPoint {
 }
 
 /**
- * Evaluates a point on the Core XR 5-Strut Delta-Bow canopy in kite-local space:
+ * Computes normalized trailing-edge scallop indentation in [0, 1] between struts.
+ * Zero at each strut and wingtip corner, peaking smoothly midway between bays.
+ */
+function computeTrailingEdgeScallop(s: number): number {
+  const clamped = Math.max(-1, Math.min(1, s));
+  for (let i = 0; i < SCALLOP_STATIONS.length - 1; i++) {
+    const s0 = SCALLOP_STATIONS[i]!;
+    const s1 = SCALLOP_STATIONS[i + 1]!;
+    if (clamped >= s0 && clamped <= s1) {
+      const t = (clamped - s0) / Math.max(1e-5, s1 - s0);
+      // Slightly gentler scallop on the outermost wingtip bays
+      const isOuterBay = i === 0 || i === SCALLOP_STATIONS.length - 2;
+      const bayScale = isOuterBay ? 0.72 : 1.0;
+      return Math.sin(t * Math.PI) * bayScale;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Evaluates a point on the 5-Strut Delta-Bow LEI canopy in kite-local space:
  *   +X = kite.right (starboard wingtip)
  *   +Y = kite.up (top/extrados of canopy, radially outward from rider)
  *   +Z = kite.forward (leading edge / nose)
@@ -40,9 +65,12 @@ function sampleCanopySurface(
   const archNorm = (1 - Math.cos(theta)) / (1 - cosMax);
   const baseY = 0.06 * (1 - s * s) - wingtipDrop * archNorm;
 
-  // Delta-bow swept leading edge & gently scalloped trailing edge
+  // Delta-bow swept leading edge & scalloped trailing edge between the 5 struts
   const leZ = spec.chordM * (0.56 - 0.68 * Math.pow(absS, 1.62));
-  const teZ = spec.chordM * (-0.47 + 0.04 * Math.cos(s * Math.PI * 0.5));
+  const scallopWave = computeTrailingEdgeScallop(s);
+  const teZ =
+    spec.chordM *
+    (-0.47 + 0.04 * Math.cos(s * Math.PI * 0.5) + 0.065 * scallopWave);
   const localChord = Math.max(0.35, leZ - teZ);
 
   // Reflexed LEI airfoil camber along chord parameter v in [0, 1]
@@ -154,11 +182,12 @@ function createTaperedTubeGeometry(
 }
 
 /**
- * Generates a high-resolution procedural Core XR canopy texture:
- * crisp white CoreTex 2 ripstop + iconic Core Yellow (#FFD200) panels +
- * sharp black ExoTex technical stripes + fine ripstop grid.
+ * Generates a high-resolution 1024x512 procedural ripstop canopy texture
+ * for the selected theme: fine ripstop crosshatch micro-grid, double-stitched
+ * curved panel seams, Dacron reinforcement bands, geometric chevrons, and
+ * crisp minimal technical typography.
  */
-function createCoreCanopyTexture(): THREE.CanvasTexture | null {
+function createCanopyTexture(theme: KiteTheme): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
 
   const width = 1024;
@@ -169,116 +198,231 @@ function createCoreCanopyTexture(): THREE.CanvasTexture | null {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // Base crisp white CoreTex 2 canopy
-  ctx.fillStyle = '#f4f6f9';
-  ctx.fillRect(0, 0, width, height);
-
-  // Subtle top-to-trailing-edge shading gradient
+  // 1. Base canopy ripstop with subtle LE-to-TE depth gradient
   const baseGrad = ctx.createLinearGradient(0, 0, 0, height);
-  baseGrad.addColorStop(0, '#eef1f5');
-  baseGrad.addColorStop(0.2, '#f9fafc');
-  baseGrad.addColorStop(0.85, '#f2f4f8');
-  baseGrad.addColorStop(1, '#dfe4ec');
+  baseGrad.addColorStop(0, theme.canopyBaseTop);
+  baseGrad.addColorStop(0.24, theme.canopyBase);
+  baseGrad.addColorStop(0.84, theme.canopyBase);
+  baseGrad.addColorStop(1, theme.canopyBaseBottom);
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, width, height);
 
-  // Iconic Core Yellow (#FFD200) center power chevron panel
-  ctx.fillStyle = '#FFD200';
+  // 2. Center power panel (secondary fabric cut)
+  ctx.fillStyle = theme.canopySecondary;
   ctx.beginPath();
-  ctx.moveTo(width * 0.37, 0);
-  ctx.lineTo(width * 0.63, 0);
-  ctx.lineTo(width * 0.58, height * 0.88);
-  ctx.lineTo(width * 0.42, height * 0.88);
+  ctx.moveTo(width * 0.355, 0);
+  ctx.lineTo(width * 0.645, 0);
+  ctx.lineTo(width * 0.59, height * 0.9);
+  ctx.lineTo(width * 0.41, height * 0.9);
   ctx.closePath();
   ctx.fill();
 
-  // Outer wingtip Core Yellow accent panels
-  const drawWingtipYellow = (isRight: boolean) => {
-    ctx.fillStyle = '#FFD200';
+  // 3. Outer wingtip secondary panels
+  const drawWingtipPanel = (isRight: boolean) => {
+    ctx.fillStyle = theme.canopySecondary;
     ctx.beginPath();
     if (!isRight) {
-      ctx.moveTo(0, height * 0.08);
-      ctx.lineTo(width * 0.16, height * 0.04);
-      ctx.lineTo(width * 0.11, height * 0.78);
-      ctx.lineTo(0, height * 0.86);
+      ctx.moveTo(0, height * 0.06);
+      ctx.lineTo(width * 0.165, height * 0.04);
+      ctx.lineTo(width * 0.12, height * 0.84);
+      ctx.lineTo(0, height * 0.9);
     } else {
-      ctx.moveTo(width, height * 0.08);
-      ctx.lineTo(width * 0.84, height * 0.04);
-      ctx.lineTo(width * 0.89, height * 0.78);
-      ctx.lineTo(width, height * 0.86);
+      ctx.moveTo(width, height * 0.06);
+      ctx.lineTo(width * 0.835, height * 0.04);
+      ctx.lineTo(width * 0.88, height * 0.84);
+      ctx.lineTo(width, height * 0.9);
     }
     ctx.closePath();
     ctx.fill();
   };
-  drawWingtipYellow(false);
-  drawWingtipYellow(true);
+  drawWingtipPanel(false);
+  drawWingtipPanel(true);
 
-  // Sharp ExoTex black technical diagonal racing stripes
-  ctx.fillStyle = '#181b20';
-  const drawStripe = (x1: number, x2: number, x3: number, x4: number) => {
+  // 4. Subtle geometric chevrons & swept mid-canopy slashes
+  ctx.fillStyle = theme.canopyChevron;
+  const drawQuad = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    x3: number,
+    y3: number,
+    x4: number,
+    y4: number,
+  ) => {
     ctx.beginPath();
-    ctx.moveTo(width * x1, 0);
-    ctx.lineTo(width * x2, 0);
-    ctx.lineTo(width * x3, height);
-    ctx.lineTo(width * x4, height);
+    ctx.moveTo(width * x1, height * y1);
+    ctx.lineTo(width * x2, height * y2);
+    ctx.lineTo(width * x3, height * y3);
+    ctx.lineTo(width * x4, height * y4);
     ctx.closePath();
     ctx.fill();
   };
-  // Framing stripes around center yellow panel
-  drawStripe(0.352, 0.374, 0.422, 0.402);
-  drawStripe(0.626, 0.648, 0.598, 0.578);
-  // Mid-canopy dynamic slash stripes
-  drawStripe(0.18, 0.215, 0.255, 0.228);
-  drawStripe(0.785, 0.82, 0.772, 0.745);
 
-  // Dark ExoTex leading-edge & trailing-edge reinforcement bands
-  ctx.fillStyle = '#181b20';
-  ctx.fillRect(0, 0, width, height * 0.055);
-  ctx.fillRect(0, height * 0.89, width, height * 0.11);
+  // Center framing slashes
+  drawQuad(0.338, 0.04, 0.358, 0.04, 0.412, 0.9, 0.394, 0.9);
+  drawQuad(0.642, 0.04, 0.662, 0.04, 0.606, 0.9, 0.588, 0.9);
 
-  // Thin Core Yellow pinstripe along trailing edge reinforcement
-  ctx.fillStyle = '#FFD200';
-  ctx.fillRect(0, height * 0.875, width, height * 0.018);
+  // Mid-canopy dynamic aerodynamic chevrons (left & right)
+  drawQuad(0.185, 0.14, 0.222, 0.14, 0.278, 0.54, 0.244, 0.54);
+  drawQuad(0.244, 0.54, 0.278, 0.54, 0.228, 0.88, 0.194, 0.88);
+  drawQuad(0.778, 0.14, 0.815, 0.14, 0.756, 0.54, 0.722, 0.54);
+  drawQuad(0.722, 0.54, 0.756, 0.54, 0.806, 0.88, 0.772, 0.88);
 
-  // Bold "CORE" geometric brand mark in center panel (readable from below & above)
-  ctx.save();
-  ctx.fillStyle = '#171a1f';
-  ctx.font = '900 76px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('CORE', width * 0.5, height * 0.44);
-  ctx.font = '700 26px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  ctx.fillStyle = '#242933';
-  ctx.fillText('XR · 10M', width * 0.5, height * 0.62);
-  ctx.restore();
+  // Subtle center apex chevron above typography
+  ctx.beginPath();
+  ctx.moveTo(width * 0.5, height * 0.13);
+  ctx.lineTo(width * 0.565, height * 0.245);
+  ctx.lineTo(width * 0.545, height * 0.245);
+  ctx.lineTo(width * 0.5, height * 0.165);
+  ctx.lineTo(width * 0.455, height * 0.245);
+  ctx.lineTo(width * 0.435, height * 0.245);
+  ctx.closePath();
+  ctx.fill();
 
-  // Strut seam stitching lines
-  ctx.strokeStyle = 'rgba(24, 27, 32, 0.45)';
+  // Wingtip chevron accent bars
+  drawQuad(0.055, 0.26, 0.082, 0.26, 0.115, 0.52, 0.088, 0.52);
+  drawQuad(0.918, 0.26, 0.945, 0.26, 0.912, 0.52, 0.885, 0.52);
+
+  // 5. Dacron leading-edge & scalloped trailing-edge reinforcement bands
+  ctx.fillStyle = theme.canopyReinforcement;
+  ctx.fillRect(0, 0, width, height * 0.058);
+
+  // Trailing-edge Dacron band with subtle contour echoing the scalloped bays
+  ctx.beginPath();
+  ctx.moveTo(0, height);
+  ctx.lineTo(0, height * 0.885);
+  for (let i = 0; i <= 64; i++) {
+    const u = i / 64;
+    const s = u * 2 - 1;
+    const scallop = computeTrailingEdgeScallop(s);
+    const y = height * (0.885 - 0.018 * scallop);
+    ctx.lineTo(u * width, y);
+  }
+  ctx.lineTo(width, height);
+  ctx.closePath();
+  ctx.fill();
+
+  // Crisp trailing-edge pinstripe along the Dacron seam
+  ctx.strokeStyle = theme.canopyPinstripe;
   ctx.lineWidth = 3;
-  for (const sPos of STRUT_S_POSITIONS) {
-    const x = ((sPos + 1) * 0.5) * width;
+  ctx.beginPath();
+  for (let i = 0; i <= 64; i++) {
+    const u = i / 64;
+    const s = u * 2 - 1;
+    const scallop = computeTrailingEdgeScallop(s);
+    const y = height * (0.878 - 0.018 * scallop);
+    if (i === 0) ctx.moveTo(u * width, y);
+    else ctx.lineTo(u * width, y);
+  }
+  ctx.stroke();
+
+  // 6. Double-stitched curved panel seams (spanwise & strutwise)
+  const drawDoubleStitchCurve = (
+    drawPath: (offsetY: number) => void,
+    lineWidth = 1.5,
+  ) => {
+    ctx.save();
+    ctx.strokeStyle = theme.canopySeamColor;
+    ctx.lineWidth = lineWidth;
+    ctx.setLineDash([]);
     ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, height);
+    drawPath(0);
     ctx.stroke();
+
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    drawPath(3);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // Three curved spanwise canopy panel seams
+  for (const frac of [0.28, 0.56, 0.78]) {
+    drawDoubleStitchCurve((dy) => {
+      ctx.moveTo(0, height * (frac + 0.04) + dy);
+      ctx.quadraticCurveTo(
+        width * 0.5,
+        height * (frac - 0.035) + dy,
+        width,
+        height * (frac + 0.04) + dy,
+      );
+    });
   }
 
-  // Fine CoreTex 2 ripstop grid pattern
-  ctx.strokeStyle = 'rgba(30, 38, 48, 0.065)';
-  ctx.lineWidth = 1;
-  const gridStep = 12;
-  for (let x = 0; x < width; x += gridStep) {
+  // Double-stitched strut seam lines
+  for (const sPos of STRUT_S_POSITIONS) {
+    const x = (sPos + 1) * 0.5 * width;
+    ctx.save();
+    ctx.strokeStyle = theme.canopySeamColor;
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, height);
     ctx.stroke();
-  }
-  for (let y = 0; y < height; y += gridStep) {
+
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 3]);
     ctx.beginPath();
+    ctx.moveTo(x - 3.5, height * 0.06);
+    ctx.lineTo(x - 3.5, height * 0.88);
+    ctx.moveTo(x + 3.5, height * 0.06);
+    ctx.lineTo(x + 3.5, height * 0.88);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 7. Fine ripstop crosshatch micro-grid (two scales for authentic woven feel)
+  ctx.strokeStyle = theme.canopyRipstopFineColor;
+  ctx.lineWidth = 0.75;
+  const microStep = 8;
+  ctx.beginPath();
+  for (let x = 0; x < width; x += microStep) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, height);
+  }
+  for (let y = 0; y < height; y += microStep) {
     ctx.moveTo(0, y);
     ctx.lineTo(width, y);
-    ctx.stroke();
   }
+  ctx.stroke();
+
+  ctx.strokeStyle = theme.canopyRipstopColor;
+  ctx.lineWidth = 1;
+  const macroStep = 24;
+  ctx.beginPath();
+  for (let x = 0; x < width; x += macroStep) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, height);
+  }
+  for (let y = 0; y < height; y += macroStep) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+  }
+  ctx.stroke();
+
+  // 8. Minimal technical typography (crisp, low-key contrast)
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.fillStyle = theme.canopyMarkColor;
+  ctx.font =
+    '700 34px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif';
+  ctx.fillText(theme.badgeTitle, width * 0.5, height * 0.45);
+
+  ctx.fillStyle = theme.canopySubMarkColor;
+  ctx.font =
+    '600 17px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif';
+  ctx.fillText(theme.badgeSubtitle, width * 0.5, height * 0.555);
+
+  // Subtle wingtip size markings
+  ctx.font =
+    '600 15px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif';
+  ctx.fillText('10.0M', width * 0.085, height * 0.72);
+  ctx.fillText('10.0M', width * 0.915, height * 0.72);
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -315,8 +459,21 @@ export class KiteMesh {
   private readonly canopyNormalsXY: Float32Array;
   private readonly canopyBillowWeights: Float32Array;
   private readonly canopyFlutterWeights: Float32Array;
+
   private readonly canopyMaterial: THREE.MeshPhysicalMaterial;
-  private readonly canopyTexture: THREE.CanvasTexture | null;
+  private readonly dacronMat: THREE.MeshPhysicalMaterial;
+  private readonly seamRingMat: THREE.MeshPhysicalMaterial;
+  private readonly reinforcementMat: THREE.MeshStandardMaterial;
+  private readonly collarAccentMat: THREE.MeshStandardMaterial;
+
+  private readonly barLeftFloatMat: THREE.MeshStandardMaterial;
+  private readonly barRightFloatMat: THREE.MeshStandardMaterial;
+  private readonly barLeftGripMat: THREE.MeshStandardMaterial;
+  private readonly barQrCuffMat: THREE.MeshStandardMaterial;
+
+  private canopyTexture: THREE.CanvasTexture | null = null;
+  private currentThemeId: KiteThemeId = DEFAULT_KITE_THEME;
+  private currentTheme: KiteTheme = KITE_THEMES[DEFAULT_KITE_THEME];
 
   private readonly frontLeftLine: {
     line: THREE.Line;
@@ -356,16 +513,21 @@ export class KiteMesh {
   private readonly tmpBarY = new THREE.Vector3();
   private readonly tmpBarZ = new THREE.Vector3();
 
-  constructor(spec: KiteModelSpec = CORE_XR_10M) {
+  constructor(
+    spec: KiteModelSpec = CORE_XR_10M,
+    initialTheme: KiteThemeId = DEFAULT_KITE_THEME,
+  ) {
+    this.currentThemeId = initialTheme;
+    this.currentTheme = KITE_THEMES[initialTheme];
+
     this.group = new THREE.Group();
     this.group.name = 'KiteSystem';
 
     this.kiteGroup = new THREE.Group();
-    this.kiteGroup.name = 'CoreXRKite';
+    this.kiteGroup.name = 'UpwindXRKite';
     this.group.add(this.kiteGroup);
 
-    // 1. Cambered Ripstop Canopy Mesh
-    this.canopyTexture = createCoreCanopyTexture();
+    // 1. Cambered Scalloped Ripstop Canopy Mesh
     const {
       geometry,
       basePositions,
@@ -381,14 +543,16 @@ export class KiteMesh {
     this.disposableGeometries.push(geometry);
 
     this.canopyMaterial = new THREE.MeshPhysicalMaterial({
-      map: this.canopyTexture,
       color: 0xffffff,
-      roughness: 0.38,
+      roughness: this.currentTheme.canopyRoughness,
       metalness: 0.02,
-      clearcoat: 0.14,
-      clearcoatRoughness: 0.45,
-      emissive: new THREE.Color('#fff5d6'),
-      emissiveIntensity: 0.07,
+      clearcoat: this.currentTheme.canopyClearcoat,
+      clearcoatRoughness: 0.42,
+      sheen: this.currentTheme.canopySheen,
+      sheenRoughness: 0.55,
+      sheenColor: new THREE.Color(this.currentTheme.canopySheenColor),
+      emissive: new THREE.Color(this.currentTheme.canopyBacklightColor),
+      emissiveIntensity: this.currentTheme.canopyBacklightBase,
       side: THREE.DoubleSide,
     });
     this.disposableMaterials.push(this.canopyMaterial);
@@ -398,28 +562,45 @@ export class KiteMesh {
     canopyMesh.receiveShadow = true;
     this.kiteGroup.add(canopyMesh);
 
-    // 2. ExoTex Dark-Graphite Dacron Inflatable Leading Edge + 5 Struts
-    const dacronMat = new THREE.MeshPhysicalMaterial({
-      color: 0x1b1e23,
-      roughness: 0.34,
-      metalness: 0.08,
-      clearcoat: 0.22,
-      clearcoatRoughness: 0.35,
+    // 2. Pressurized Inflatable Leading Edge, Seam Rings, 5 Struts & Wingtip Hardware
+    this.dacronMat = new THREE.MeshPhysicalMaterial({
+      color: this.currentTheme.leColor,
+      roughness: this.currentTheme.leRoughness,
+      metalness: this.currentTheme.leMetalness,
+      clearcoat: this.currentTheme.leClearcoat,
+      clearcoatRoughness: this.currentTheme.leClearcoatRoughness,
     });
-    this.disposableMaterials.push(dacronMat);
-
-    const accentYellowMat = new THREE.MeshStandardMaterial({
-      color: 0xffd200,
-      roughness: 0.4,
-      metalness: 0.05,
+    this.seamRingMat = new THREE.MeshPhysicalMaterial({
+      color: this.currentTheme.seamRingColor,
+      roughness: Math.min(0.6, this.currentTheme.leRoughness + 0.08),
+      metalness: this.currentTheme.leMetalness * 0.9,
+      clearcoat: 0.16,
+      clearcoatRoughness: 0.45,
     });
-    this.disposableMaterials.push(accentYellowMat);
+    this.reinforcementMat = new THREE.MeshStandardMaterial({
+      color: this.currentTheme.reinforcementColor,
+      roughness: 0.52,
+      metalness: 0.1,
+    });
+    this.collarAccentMat = new THREE.MeshStandardMaterial({
+      color: this.currentTheme.collarAccentColor,
+      roughness: 0.38,
+      metalness: 0.12,
+    });
+    this.disposableMaterials.push(
+      this.dacronMat,
+      this.seamRingMat,
+      this.reinforcementMat,
+      this.collarAccentMat,
+    );
 
-    this.buildLeadingEdge(spec, dacronMat);
-    this.buildStruts(spec, dacronMat, accentYellowMat);
+    this.buildLeadingEdge(spec);
+    this.buildStruts(spec);
+    this.buildWingtipDetails(spec);
 
-    // 3. 6-Point Front Bridle
-    this.buildFrontBridle(spec);
+    // 3. 6-Point Front Bridle with Anodized Pulleys & Rear Wingtip Pigtails
+    this.buildFrontBridleAndPulleys(spec);
+    this.buildRearPigtails(spec);
 
     // 4. 4 Flying Lines + High-Y Center Depower Line (world space)
     this.frontLeftLine = createDynamicLine(LINE_VERTS, 0xdce4ee, 0.72);
@@ -440,9 +621,83 @@ export class KiteMesh {
       this.disposableMaterials.push(entry.line.material as THREE.Material);
     }
 
-    // 5. Core Sensor Control Bar (world space)
+    // 5. Carbon Control Bar (world space) with themeable accent floats
+    this.barLeftFloatMat = new THREE.MeshStandardMaterial({
+      color: this.currentTheme.barLeftFloat,
+      roughness: 0.45,
+      metalness: 0.08,
+    });
+    this.barRightFloatMat = new THREE.MeshStandardMaterial({
+      color: this.currentTheme.barRightFloat,
+      roughness: 0.42,
+      metalness: 0.12,
+    });
+    this.barLeftGripMat = new THREE.MeshStandardMaterial({
+      color: this.currentTheme.barLeftGrip,
+      roughness: 0.55,
+      metalness: 0.05,
+    });
+    this.barQrCuffMat = new THREE.MeshStandardMaterial({
+      color: this.currentTheme.barQrCuff,
+      roughness: 0.4,
+      metalness: 0.14,
+    });
+    this.disposableMaterials.push(
+      this.barLeftFloatMat,
+      this.barRightFloatMat,
+      this.barLeftGripMat,
+      this.barQrCuffMat,
+    );
+
     this.barGroup = this.buildControlBar();
     this.group.add(this.barGroup);
+
+    // Apply initial theme texture & material sync
+    this.applyTheme(initialTheme);
+  }
+
+  public getTheme(): KiteThemeId {
+    return this.currentThemeId;
+  }
+
+  public applyTheme(themeId: KiteThemeId): void {
+    const theme = KITE_THEMES[themeId];
+    this.currentThemeId = themeId;
+    this.currentTheme = theme;
+
+    // Regenerate 1024x512 ripstop canopy texture without leaking GPU memory
+    const nextTex = createCanopyTexture(theme);
+    const prevTex = this.canopyTexture;
+    this.canopyTexture = nextTex;
+    this.canopyMaterial.map = nextTex;
+    this.canopyMaterial.roughness = theme.canopyRoughness;
+    this.canopyMaterial.clearcoat = theme.canopyClearcoat;
+    this.canopyMaterial.sheen = theme.canopySheen;
+    this.canopyMaterial.sheenColor.set(theme.canopySheenColor);
+    this.canopyMaterial.emissive.set(theme.canopyBacklightColor);
+    this.canopyMaterial.emissiveIntensity = theme.canopyBacklightBase;
+    this.canopyMaterial.needsUpdate = true;
+    prevTex?.dispose();
+
+    // Update leading edge, struts, seam rings & reinforcements
+    this.dacronMat.color.set(theme.leColor);
+    this.dacronMat.roughness = theme.leRoughness;
+    this.dacronMat.metalness = theme.leMetalness;
+    this.dacronMat.clearcoat = theme.leClearcoat;
+    this.dacronMat.clearcoatRoughness = theme.leClearcoatRoughness;
+
+    this.seamRingMat.color.set(theme.seamRingColor);
+    this.seamRingMat.roughness = Math.min(0.6, theme.leRoughness + 0.08);
+    this.seamRingMat.metalness = theme.leMetalness * 0.9;
+
+    this.reinforcementMat.color.set(theme.reinforcementColor);
+    this.collarAccentMat.color.set(theme.collarAccentColor);
+
+    // Update control bar accents
+    this.barLeftFloatMat.color.set(theme.barLeftFloat);
+    this.barRightFloatMat.color.set(theme.barRightFloat);
+    this.barLeftGripMat.color.set(theme.barLeftGrip);
+    this.barQrCuffMat.color.set(theme.barQrCuff);
   }
 
   private buildCanopyGeometry(spec: KiteModelSpec): {
@@ -524,44 +779,88 @@ export class KiteMesh {
     };
   }
 
-  private buildLeadingEdge(spec: KiteModelSpec, mat: THREE.Material): void {
-    const segs = 36;
+  private sampleLeadingEdgePoint(
+    s: number,
+    spec: KiteModelSpec,
+  ): { pos: THREE.Vector3; radius: number } {
+    const pt = sampleCanopySurface(s, 0, spec);
+    const pos = new THREE.Vector3(
+      pt.x - pt.nx * 0.025,
+      pt.y - pt.ny * 0.025,
+      pt.z + 0.03,
+    );
+    // Subtle pressurized-segment pillowing between LE panel seams
+    let minSeamDist = 1;
+    for (const seamS of LE_SEAM_S_POSITIONS) {
+      const d = Math.abs(s - seamS);
+      if (d < minSeamDist) minSeamDist = d;
+    }
+    const segmentPuff = 1 + 0.024 * Math.min(1, minSeamDist / 0.07);
+    const taper = 1 - 0.56 * Math.pow(Math.abs(s), 1.4);
+    const radius = 0.096 * taper * segmentPuff;
+    return { pos, radius };
+  }
+
+  private buildLeadingEdge(spec: KiteModelSpec): void {
+    const segs = 48;
     const points: THREE.Vector3[] = [];
     const radii: number[] = [];
 
     for (let i = 0; i <= segs; i++) {
       const s = (i / segs) * 2 - 1;
-      const pt = sampleCanopySurface(s, 0, spec);
-      // Center LE tube slightly beneath the leading-edge seam
-      points.push(
-        new THREE.Vector3(pt.x - pt.nx * 0.025, pt.y - pt.ny * 0.025, pt.z + 0.03),
-      );
-      const taper = 1 - 0.56 * Math.pow(Math.abs(s), 1.4);
-      radii.push(0.095 * taper);
+      const sample = this.sampleLeadingEdgePoint(s, spec);
+      points.push(sample.pos);
+      radii.push(sample.radius);
     }
 
-    const leGeo = createTaperedTubeGeometry(points, radii, 12);
+    const leGeo = createTaperedTubeGeometry(points, radii, 14);
     this.disposableGeometries.push(leGeo);
-    const leMesh = new THREE.Mesh(leGeo, mat);
+    const leMesh = new THREE.Mesh(leGeo, this.dacronMat);
     leMesh.castShadow = true;
     this.kiteGroup.add(leMesh);
 
+    // Pressurized LE Dacron/Aluula seam collar rings at strut junctions & panel joints
+    const upZ = new THREE.Vector3(0, 0, 1);
+    const tangent = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+
+    for (const seamS of LE_SEAM_S_POSITIONS) {
+      const center = this.sampleLeadingEdgePoint(seamS, spec);
+      const prev = this.sampleLeadingEdgePoint(Math.max(-1, seamS - 0.02), spec);
+      const next = this.sampleLeadingEdgePoint(Math.min(1, seamS + 0.02), spec);
+      tangent.subVectors(next.pos, prev.pos).normalize();
+
+      const isStrutJunction = (STRUT_S_POSITIONS as readonly number[]).includes(
+        seamS,
+      );
+      const ringTube = isStrutJunction ? 0.0085 : 0.0055;
+      const ringGeo = new THREE.TorusGeometry(
+        center.radius * 1.015,
+        ringTube,
+        8,
+        18,
+      );
+      this.disposableGeometries.push(ringGeo);
+
+      const ringMesh = new THREE.Mesh(ringGeo, this.seamRingMat);
+      ringMesh.position.copy(center.pos);
+      quat.setFromUnitVectors(upZ, tangent);
+      ringMesh.quaternion.copy(quat);
+      this.kiteGroup.add(ringMesh);
+    }
+
     // Smooth rounded wingtip end-caps
-    const capGeo = new THREE.SphereGeometry(0.042, 10, 8);
+    const capGeo = new THREE.SphereGeometry(0.043, 12, 8);
     this.disposableGeometries.push(capGeo);
-    const leftTip = new THREE.Mesh(capGeo, mat);
+    const leftTip = new THREE.Mesh(capGeo, this.reinforcementMat);
     leftTip.position.copy(points[0]!);
-    const rightTip = new THREE.Mesh(capGeo, mat);
+    const rightTip = new THREE.Mesh(capGeo, this.reinforcementMat);
     rightTip.position.copy(points[points.length - 1]!);
     this.kiteGroup.add(leftTip, rightTip);
   }
 
-  private buildStruts(
-    spec: KiteModelSpec,
-    dacronMat: THREE.Material,
-    accentMat: THREE.Material,
-  ): void {
-    const chordSteps = 12;
+  private buildStruts(spec: KiteModelSpec): void {
+    const chordSteps = 14;
 
     for (const sPos of STRUT_S_POSITIONS) {
       const points: THREE.Vector3[] = [];
@@ -569,32 +868,91 @@ export class KiteMesh {
       const outerScale = 1 - 0.24 * Math.abs(sPos);
 
       for (let i = 0; i <= chordSteps; i++) {
-        const v = 0.02 + (i / chordSteps) * 0.94;
+        const t = i / chordSteps;
+        const v = 0.015 + t * 0.98;
         const pt = sampleCanopySurface(sPos, v, spec);
-        const r = (0.056 * (1 - 0.74 * v) + 0.008) * outerScale;
-        // Struts sit cleanly on the underside of the canopy
+        // Smooth taper down to a sleek trailing-edge fairing tip
+        const r =
+          (0.058 * Math.pow(1 - t, 0.88) + 0.0065) * outerScale;
         points.push(
-          new THREE.Vector3(pt.x - pt.nx * (r * 0.85), pt.y - pt.ny * (r * 0.85), pt.z),
+          new THREE.Vector3(
+            pt.x - pt.nx * (r * 0.82),
+            pt.y - pt.ny * (r * 0.82),
+            pt.z,
+          ),
         );
         radii.push(r);
       }
 
-      const strutGeo = createTaperedTubeGeometry(points, radii, 9);
+      const strutGeo = createTaperedTubeGeometry(points, radii, 10);
       this.disposableGeometries.push(strutGeo);
-      const strutMesh = new THREE.Mesh(strutGeo, dacronMat);
+      const strutMesh = new THREE.Mesh(strutGeo, this.dacronMat);
       strutMesh.castShadow = true;
       this.kiteGroup.add(strutMesh);
 
-      // Subtle Core Yellow Speed-Pump collar near LE junction
-      const collarGeo = new THREE.SphereGeometry(radii[0]! * 1.12, 8, 6);
+      // Speed-pump strut-to-LE junction collar
+      const collarGeo = new THREE.SphereGeometry(radii[0]! * 1.14, 10, 8);
       this.disposableGeometries.push(collarGeo);
-      const collar = new THREE.Mesh(collarGeo, accentMat);
+      const collar = new THREE.Mesh(collarGeo, this.collarAccentMat);
       collar.position.copy(points[0]!);
+      collar.scale.set(1, 0.88, 1.18);
       this.kiteGroup.add(collar);
+
+      // Tapered Dacron strut-to-canopy trailing-edge fairing cap
+      const tailPt = points[points.length - 1]!;
+      const tailPrev = points[points.length - 2]!;
+      const tailDir = new THREE.Vector3().subVectors(tailPt, tailPrev).normalize();
+      const fairingGeo = new THREE.ConeGeometry(radii[radii.length - 2]! * 1.15, 0.11, 8);
+      fairingGeo.rotateX(Math.PI * 0.5);
+      this.disposableGeometries.push(fairingGeo);
+      const fairing = new THREE.Mesh(fairingGeo, this.reinforcementMat);
+      fairing.position.copy(tailPt).addScaledVector(tailDir, -0.02);
+      fairing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tailDir);
+      fairing.scale.set(1.35, 0.55, 1);
+      this.kiteGroup.add(fairing);
     }
   }
 
-  private buildFrontBridle(spec: KiteModelSpec): void {
+  /**
+   * Builds reinforced Dacron wingtip guards & mini wingtip trailing-edge battens.
+   */
+  private buildWingtipDetails(spec: KiteModelSpec): void {
+    for (const sign of [-1, 1] as const) {
+      // 1. Reinforced Dacron wingtip edge guard running from LE tip to rear wingtip
+      const guardPts: THREE.Vector3[] = [];
+      const guardRadii: number[] = [];
+      const steps = 8;
+      for (let i = 0; i <= steps; i++) {
+        const v = i / steps;
+        const pt = sampleCanopySurface(sign * 0.995, v, spec);
+        guardPts.push(new THREE.Vector3(pt.x, pt.y, pt.z));
+        guardRadii.push(0.024 * (1 - 0.5 * v) + 0.008);
+      }
+      const guardGeo = createTaperedTubeGeometry(guardPts, guardRadii, 7);
+      this.disposableGeometries.push(guardGeo);
+      const guardMesh = new THREE.Mesh(guardGeo, this.reinforcementMat);
+      this.kiteGroup.add(guardMesh);
+
+      // 2. Mini wingtip batten rod stabilizing the outer trailing-edge bay
+      const battenS = sign * 0.855;
+      const battenPts: THREE.Vector3[] = [];
+      const battenRadii: number[] = [];
+      for (let i = 0; i <= 5; i++) {
+        const v = 0.54 + (i / 5) * 0.45;
+        const pt = sampleCanopySurface(battenS, v, spec);
+        battenPts.push(
+          new THREE.Vector3(pt.x - pt.nx * 0.008, pt.y - pt.ny * 0.008, pt.z),
+        );
+        battenRadii.push(0.0085 * (1 - 0.35 * (i / 5)));
+      }
+      const battenGeo = createTaperedTubeGeometry(battenPts, battenRadii, 6);
+      this.disposableGeometries.push(battenGeo);
+      const battenMesh = new THREE.Mesh(battenGeo, this.reinforcementMat);
+      this.kiteGroup.add(battenMesh);
+    }
+  }
+
+  private buildFrontBridleAndPulleys(spec: KiteModelSpec): void {
     const halfSpan = spec.spanM * 0.5;
     const frontBridleArchDrop = spec.spanM * 0.14;
     const bridleZ = spec.chordM * 0.38;
@@ -630,7 +988,7 @@ export class KiteMesh {
       pushSeg(rv, rightTow);
     }
 
-    // Subtle intermediate pulley cascade lines
+    // Intermediate pulley cascade lines
     const leftMid = leftPts[0]!.clone().lerp(leftTow, 0.52);
     const rightMid = rightPts[0]!.clone().lerp(rightTow, 0.52);
     pushSeg(leftPts[1]!, leftMid);
@@ -644,40 +1002,108 @@ export class KiteMesh {
     const bridleMat = new THREE.LineBasicMaterial({
       color: 0x20252d,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
     });
 
     this.disposableGeometries.push(bridleGeo);
     this.disposableMaterials.push(bridleMat);
     const bridleLines = new THREE.LineSegments(bridleGeo, bridleMat);
     this.kiteGroup.add(bridleLines);
+
+    // Dark anodized bridle pulley beads at tow & cascade junctions
+    const pulleyMat = new THREE.MeshStandardMaterial({
+      color: 0x252a33,
+      roughness: 0.28,
+      metalness: 0.82,
+    });
+    const pulleySheaveMat = new THREE.MeshStandardMaterial({
+      color: 0x7b8394,
+      roughness: 0.3,
+      metalness: 0.88,
+    });
+    this.disposableMaterials.push(pulleyMat, pulleySheaveMat);
+
+    const bodyGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.024, 10);
+    bodyGeo.rotateZ(Math.PI * 0.5);
+    const sheaveGeo = new THREE.TorusGeometry(0.014, 0.0045, 6, 12);
+    this.disposableGeometries.push(bodyGeo, sheaveGeo);
+
+    const pulleyPositions = [leftTow, rightTow, leftMid, rightMid];
+    for (let i = 0; i < pulleyPositions.length; i++) {
+      const pos = pulleyPositions[i]!;
+      const scale = i < 2 ? 1.0 : 0.78;
+      const pulleyGroup = new THREE.Group();
+      pulleyGroup.position.copy(pos);
+      pulleyGroup.scale.setScalar(scale);
+      pulleyGroup.add(
+        new THREE.Mesh(bodyGeo, pulleyMat),
+        new THREE.Mesh(sheaveGeo, pulleySheaveMat),
+      );
+      this.kiteGroup.add(pulleyGroup);
+    }
+  }
+
+  /**
+   * Builds crisp rear wingtip pigtail attachment loops at both trailing wingtips.
+   */
+  private buildRearPigtails(spec: KiteModelSpec): void {
+    const pigtailVerts: number[] = [];
+    const loopGeo = new THREE.TorusGeometry(0.016, 0.0045, 6, 12);
+    const knotGeo = new THREE.SphereGeometry(0.011, 8, 6);
+    const loopMat = new THREE.MeshStandardMaterial({
+      color: 0x353c48,
+      roughness: 0.35,
+      metalness: 0.65,
+    });
+    const pigtailLineMat = new THREE.LineBasicMaterial({
+      color: 0x242932,
+      transparent: true,
+      opacity: 0.9,
+    });
+    this.disposableGeometries.push(loopGeo, knotGeo);
+    this.disposableMaterials.push(loopMat, pigtailLineMat);
+
+    for (const sign of [-1, 1] as const) {
+      const anchor = sampleCanopySurface(sign * 0.97, 0.94, spec);
+      const start = new THREE.Vector3(anchor.x, anchor.y, anchor.z);
+      const end = new THREE.Vector3(
+        anchor.x - sign * 0.06,
+        anchor.y - 0.16,
+        anchor.z - 0.04,
+      );
+      pigtailVerts.push(start.x, start.y, start.z, end.x, end.y, end.z);
+
+      const knot = new THREE.Mesh(knotGeo, this.reinforcementMat);
+      knot.position.copy(start);
+      const loop = new THREE.Mesh(loopGeo, loopMat);
+      loop.position.copy(end);
+      this.kiteGroup.add(knot, loop);
+    }
+
+    const pigtailGeo = new THREE.BufferGeometry();
+    pigtailGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(pigtailVerts, 3),
+    );
+    this.disposableGeometries.push(pigtailGeo);
+    this.kiteGroup.add(new THREE.LineSegments(pigtailGeo, pigtailLineMat));
   }
 
   private buildControlBar(): THREE.Group {
     const bar = new THREE.Group();
-    bar.name = 'CoreSensorBar';
+    bar.name = 'UpwindCarbonBar';
 
     const carbonMat = new THREE.MeshStandardMaterial({
-      color: 0x1b1f26,
-      roughness: 0.48,
-      metalness: 0.25,
-    });
-    const redMat = new THREE.MeshStandardMaterial({
-      color: 0xe53935,
-      roughness: 0.45,
-      metalness: 0.05,
-    });
-    const yellowMat = new THREE.MeshStandardMaterial({
-      color: 0xffd200,
-      roughness: 0.4,
-      metalness: 0.05,
+      color: 0x14171d,
+      roughness: 0.44,
+      metalness: 0.3,
     });
     const metalMat = new THREE.MeshStandardMaterial({
-      color: 0xcfd6df,
-      roughness: 0.25,
+      color: 0xb8c0cc,
+      roughness: 0.26,
       metalness: 0.85,
     });
-    this.disposableMaterials.push(carbonMat, redMat, yellowMat, metalMat);
+    this.disposableMaterials.push(carbonMat, metalMat);
 
     // Main carbon bar grip along local X (-halfBar to +halfBar)
     const shaftGeo = new THREE.CylinderGeometry(0.014, 0.014, BAR_WIDTH_M, 12);
@@ -686,24 +1112,24 @@ export class KiteMesh {
     const shaft = new THREE.Mesh(shaftGeo, carbonMat);
     bar.add(shaft);
 
-    // Left (Red) & Right (Yellow/Black) bar ends + floats extending toward kite (+Y)
+    // Left & right floats extending toward kite (+Y)
     const floatGeo = new THREE.CylinderGeometry(0.016, 0.02, 0.14, 10);
     this.disposableGeometries.push(floatGeo);
 
-    const leftFloat = new THREE.Mesh(floatGeo, redMat);
+    const leftFloat = new THREE.Mesh(floatGeo, this.barLeftFloatMat);
     leftFloat.position.set(-BAR_WIDTH_M * 0.5, 0.075, 0);
     bar.add(leftFloat);
 
-    const rightFloat = new THREE.Mesh(floatGeo, yellowMat);
+    const rightFloat = new THREE.Mesh(floatGeo, this.barRightFloatMat);
     rightFloat.position.set(BAR_WIDTH_M * 0.5, 0.075, 0);
     bar.add(rightFloat);
 
-    // Left red & right yellow grip wraps
+    // Left & right grip wraps
     const gripGeo = new THREE.CylinderGeometry(0.0155, 0.0155, 0.16, 10);
     gripGeo.rotateZ(Math.PI * 0.5);
     this.disposableGeometries.push(gripGeo);
 
-    const leftGrip = new THREE.Mesh(gripGeo, redMat);
+    const leftGrip = new THREE.Mesh(gripGeo, this.barLeftGripMat);
     leftGrip.position.set(-0.14, 0, 0);
     const rightGrip = new THREE.Mesh(gripGeo, carbonMat);
     rightGrip.position.set(0.14, 0, 0);
@@ -718,7 +1144,7 @@ export class KiteMesh {
     // Quick-release safety cuff & chicken loop extending toward rider (-Y)
     const qrGeo = new THREE.CylinderGeometry(0.02, 0.018, 0.075, 10);
     this.disposableGeometries.push(qrGeo);
-    const qrCuff = new THREE.Mesh(qrGeo, yellowMat);
+    const qrCuff = new THREE.Mesh(qrGeo, this.barQrCuffMat);
     qrCuff.position.set(0, -0.06, 0);
     bar.add(qrCuff);
 
@@ -768,7 +1194,7 @@ export class KiteMesh {
     ) as THREE.BufferAttribute;
     const posArr = posAttr.array as Float32Array;
     const billowAmp = 0.085 * kite.canopyBillow;
-    const flutterAmp = (0.022 * (1 - 0.65 * kite.powerFactor)) + 0.006;
+    const flutterAmp = 0.022 * (1 - 0.65 * kite.powerFactor) + 0.006;
 
     const vertCount = this.canopyBillowWeights.length;
     for (let i = 0; i < vertCount; i++) {
@@ -790,8 +1216,10 @@ export class KiteMesh {
     }
     posAttr.needsUpdate = true;
 
-    // Slight sunlit backlight warmth boost when powered
-    this.canopyMaterial.emissiveIntensity = 0.06 + 0.05 * kite.powerFactor;
+    // Subtle sunlit backlit translucency glow when powered
+    this.canopyMaterial.emissiveIntensity =
+      this.currentTheme.canopyBacklightBase +
+      this.currentTheme.canopyBacklightPower * kite.powerFactor;
 
     // 3. Update 4 flying lines & high-Y center depower line
     this.updateLineBuffer(this.frontLeftLine, lines.frontLeft);

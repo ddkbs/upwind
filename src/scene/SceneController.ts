@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import type { CameraMode, SimulationState, SpotConfig, Vec3 } from '../types';
+import type { CameraMode, KiteThemeId, SimulationState, SpotConfig, Vec3 } from '../types';
 import { sampleOcean } from '../physics/waves';
 import { SkyAndLighting } from './SkyAndLighting';
 import { OceanMesh } from './OceanMesh';
 import { CoastlineMesh } from './CoastlineMesh';
 import { KiteMesh } from './KiteMesh';
+import { DEFAULT_KITE_THEME } from './KiteThemes';
 import { RiderMesh } from './RiderMesh';
 import { SpraySystem } from './SpraySystem';
 import { CameraRig, type PovMount } from './CameraRig';
@@ -30,7 +31,11 @@ export class SceneController {
   };
   private readonly resizeObserver: ResizeObserver;
 
-  constructor(container: HTMLElement, initialSpot: SpotConfig) {
+  constructor(
+    container: HTMLElement,
+    initialSpot: SpotConfig,
+    initialKiteTheme: KiteThemeId = DEFAULT_KITE_THEME,
+  ) {
     this.container = container;
 
     this.renderer = new THREE.WebGLRenderer({
@@ -60,7 +65,7 @@ export class SceneController {
     this.coastline = new CoastlineMesh(initialSpot);
     this.scene.add(this.coastline.group);
 
-    this.kiteMesh = new KiteMesh();
+    this.kiteMesh = new KiteMesh(undefined, initialKiteTheme);
     this.scene.add(this.kiteMesh.group);
 
     this.riderMesh = new RiderMesh();
@@ -96,6 +101,14 @@ export class SceneController {
 
   public getCameraMode(): CameraMode {
     return this.cameraRig.getMode();
+  }
+
+  public setKiteTheme(themeId: KiteThemeId): void {
+    this.kiteMesh.applyTheme(themeId);
+  }
+
+  public getKiteTheme(): KiteThemeId {
+    return this.kiteMesh.getTheme();
   }
 
   public triggerSplash(pos: Vec3, intensity: number): void {
