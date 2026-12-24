@@ -40,6 +40,7 @@ export class KeyboardController {
   private pendingRelaunchTrigger = false;
   private pendingBoardThrowTrigger = false;
   private pendingJibeTrigger = false;
+  private paused = false;
   private disposed = false;
 
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
@@ -78,6 +79,25 @@ export class KeyboardController {
 
   public triggerRelaunch(): void {
     this.pendingRelaunchTrigger = true;
+  }
+
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (paused) {
+      this.clearTransientInputs();
+    }
+  }
+
+  public clearTransientInputs(): void {
+    this.keysDown.clear();
+    this.pendingJumpTrigger = false;
+    this.pendingRelaunchTrigger = false;
+    this.pendingBoardThrowTrigger = false;
+    this.pendingJibeTrigger = false;
   }
 
   /**
@@ -168,6 +188,10 @@ export class KeyboardController {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    if (this.paused) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
     if (
       e.code === 'Space' ||
       e.code === 'ArrowUp' ||
@@ -192,6 +216,10 @@ export class KeyboardController {
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
+    if (this.paused) {
+      this.keysDown.delete(e.code);
+      return;
+    }
     if (e.code === 'Space' && this.keysDown.has('Space')) {
       this.pendingJumpTrigger = true;
     }

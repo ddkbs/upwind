@@ -21,6 +21,7 @@ export interface HudCallbacks {
   onCameraModeChange: (mode: CameraMode) => void;
   onSoundToggle: (enabled: boolean) => void;
   onResetRider: () => void;
+  onTutorialOpenChange?: (open: boolean) => void;
 }
 
 const CAMERA_OPTIONS: ReadonlyArray<{ id: CameraMode; label: string }> = [
@@ -235,6 +236,7 @@ export class Hud {
     this.controlsBtnEl.type = 'button';
     this.controlsBtnEl.className = 'hud-icon-btn';
     this.controlsBtnEl.setAttribute('aria-label', 'Controls');
+    this.controlsBtnEl.setAttribute('aria-expanded', 'false');
     this.controlsBtnEl.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="M6.25 6.2a1.85 1.85 0 0 1 3.55.7c0 1.2-1.8 1.55-1.8 2.55"/><circle cx="8" cy="11.6" r="0.5" fill="currentColor" stroke="none"/></svg>`;
     this.controlsBtnEl.addEventListener('click', () => {
       this.setOpenMenu(this.openMenu === 'controls' ? 'none' : 'controls');
@@ -244,6 +246,7 @@ export class Hud {
     this.settingsBtnEl.type = 'button';
     this.settingsBtnEl.className = 'hud-icon-btn';
     this.settingsBtnEl.setAttribute('aria-label', 'Settings');
+    this.settingsBtnEl.setAttribute('aria-expanded', 'false');
     this.settingsBtnEl.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="2.5" y1="4.5" x2="13.5" y2="4.5"/><circle cx="5.5" cy="4.5" r="1.5" fill="#1A1A1E"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><circle cx="10.5" cy="8" r="1.5" fill="#1A1A1E"/><line x1="2.5" y1="11.5" x2="13.5" y2="11.5"/><circle cx="6.5" cy="11.5" r="1.5" fill="#1A1A1E"/></svg>`;
     this.settingsBtnEl.addEventListener('click', () => {
       this.setOpenMenu(this.openMenu === 'settings' ? 'none' : 'settings');
@@ -438,6 +441,7 @@ export class Hud {
     resetLeft.innerHTML = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8a4.8 4.8 0 1 0 1.4-3.4L2.8 6.4"/><path d="M2.8 3.2v3.2H6"/></svg><span>Reset rider</span>`;
     resetRow.appendChild(resetLeft);
     resetRow.addEventListener('click', () => {
+      this.setOpenMenu('none');
       this.callbacks.onResetRider();
     });
 
@@ -488,7 +492,9 @@ export class Hud {
     );
 
     this.root.append(telemetry, this.bannerEl, radar, this.topRightEl);
-    this.tutorial = new TutorialOverlay(this.root);
+    this.tutorial = new TutorialOverlay(this.root, (open) => {
+      this.callbacks.onTutorialOpenChange?.(open);
+    });
     container.appendChild(this.root);
 
     // Close popovers on outside click or Escape
@@ -508,12 +514,18 @@ export class Hud {
     document.addEventListener('keydown', this.handleDocKeyDown);
   }
 
+  public isTutorialOpen(): boolean {
+    return this.tutorial.isOpen();
+  }
+
   public setOpenMenu(menu: HudMenu): void {
     this.openMenu = menu;
     this.settingsPopoverEl.classList.toggle('is-open', menu === 'settings');
     this.controlsPopoverEl.classList.toggle('is-open', menu === 'controls');
     this.settingsBtnEl.classList.toggle('is-active', menu === 'settings');
     this.controlsBtnEl.classList.toggle('is-active', menu === 'controls');
+    this.settingsBtnEl.setAttribute('aria-expanded', String(menu === 'settings'));
+    this.controlsBtnEl.setAttribute('aria-expanded', String(menu === 'controls'));
   }
 
   public update(

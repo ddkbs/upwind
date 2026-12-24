@@ -67,10 +67,12 @@ export class TutorialOverlay {
   private readonly dotEls: HTMLSpanElement[] = [];
 
   private stepIndex = 0;
-  private isOpen = false;
+  private openState = false;
+  private readonly onOpenChange?: (open: boolean) => void;
   private readonly onKeyDown: (e: KeyboardEvent) => void;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, onOpenChange?: (open: boolean) => void) {
+    this.onOpenChange = onOpenChange;
     this.backdropEl = document.createElement('div');
     this.backdropEl.className = 'tut-backdrop';
     this.backdropEl.setAttribute('role', 'dialog');
@@ -136,19 +138,30 @@ export class TutorialOverlay {
     });
 
     this.onKeyDown = (e: KeyboardEvent) => {
-      if (!this.isOpen) return;
+      if (!this.openState) return;
+      if (e.repeat) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         this.close();
       } else if (e.key === 'Enter' || e.key === 'ArrowRight') {
         e.preventDefault();
+        e.stopPropagation();
         this.advance();
       } else if (e.key === 'ArrowLeft' && this.stepIndex > 0) {
         e.preventDefault();
+        e.stopPropagation();
         this.renderStep(this.stepIndex - 1);
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        e.stopPropagation();
       }
     };
-    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keydown', this.onKeyDown, { capture: true });
 
     this.renderStep(0);
 
@@ -158,16 +171,27 @@ export class TutorialOverlay {
     }
   }
 
+  public isOpen(): boolean {
+    return this.openState;
+  }
+
   public open(): void {
     this.renderStep(0);
-    this.isOpen = true;
-    this.backdropEl.classList.add('is-open');
+    if (!this.openState) {
+      this.openState = true;
+      this.backdropEl.classList.add('is-open');
+      this.onOpenChange?.(true);
+    }
   }
 
   public close(): void {
-    this.isOpen = false;
+    const wasOpen = this.openState;
+    this.openState = false;
     this.backdropEl.classList.remove('is-open');
     markTutorialSeen();
+    if (wasOpen) {
+      this.onOpenChange?.(false);
+    }
   }
 
   private advance(): void {
@@ -202,7 +226,7 @@ export class TutorialOverlay {
   }
 
   public dispose(): void {
-    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keydown', this.onKeyDown, { capture: true });
     this.backdropEl.remove();
   }
 }

@@ -52,14 +52,18 @@ function bootstrap(): void {
     },
     onResetRider: () => {
       sim.reset();
+      controls.clearTransientInputs();
+    },
+    onTutorialOpenChange: (open: boolean) => {
+      controls.setPaused(open);
     },
   });
 
   // C key cycles camera modes cleanly
   const onGlobalKeyDown = (e: KeyboardEvent): void => {
-    if (e.repeat) return;
+    if (e.repeat || hud.isTutorialOpen()) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
     if (e.code === 'KeyC') {
       const current = sceneController?.getCameraMode() ?? 'chase';
