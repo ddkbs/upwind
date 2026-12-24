@@ -142,11 +142,13 @@ export class CameraRig {
       // rigidly locked to eye/visor mount (zero translational lag!) framing arms, gripped bar, waves & kite
       if (povMount) {
         this.desiredPos.copy(povMount.pos);
-        // Frame gripped control bar + forearms + approaching waves + kite ahead
+        // Keep gaze anchored on the gripped control bar + horizon waves ahead so arms & bar stay in lower third
         this.desiredTarget
-          .copy(povMount.lookHint)
-          .lerp(this.barPos, 0.28)
-          .lerp(this.kitePos, kite.isLooping ? 0.30 : 0.18);
+          .copy(this.barPos)
+          .addScaledVector(this.boardFwd, 5.2)
+          .lerp(povMount.lookHint, 0.35)
+          .lerp(this.kitePos, kite.isLooping ? 0.12 : 0.04);
+        this.desiredTarget.y = Math.min(this.desiredTarget.y, povMount.pos.y + 1.15);
 
         // True body roll/flip up-vector during saltos & rolls; HyperSmooth horizon blend on water
         const bodyUpWeight = board.isAirborne || rider.posture === 'crashing' ? 0.92 : 0.28;
@@ -158,12 +160,11 @@ export class CameraRig {
         this.desiredPos.y += 0.14;
         this.desiredTarget
           .copy(this.barPos)
-          .lerp(this.kitePos, 0.22)
           .addScaledVector(this.boardFwd, 5.5);
         this.desiredUp.copy(this.worldUp);
       }
 
-      desiredFov = 82 + Math.min(6, Math.max(0, board.heightAboveWater) * 0.4 + (kite.isLooping ? 3 : 0));
+      desiredFov = 88 + Math.min(6, Math.max(0, board.heightAboveWater) * 0.4 + (kite.isLooping ? 3 : 0));
       posLambda = 100.0;
       targetLambda = 20.0;
     } else {
