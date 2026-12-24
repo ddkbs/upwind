@@ -220,7 +220,7 @@ float fbmFoam(vec2 p) {
   return v;
 }
 
-// 3-octave scrolling procedural micro-ripple normal perturbation
+// 4-octave scrolling procedural micro-ripple + capillary normal perturbation
 vec3 computeMicroRippleNormal(vec2 xz, float camDist) {
   float detailFade = 1.0 - smoothstep(14.0, 320.0, camDist);
   if (detailFade <= 0.001) return vec3(0.0, 1.0, 0.0);
@@ -237,8 +237,16 @@ vec3 computeMicroRippleNormal(vec2 xz, float camDist) {
   vec3 n2 = noiseGrad(uv2);
   vec3 n3 = noiseGrad(uv3);
 
+  // Close-range capillary wind ripples for crisp liquid micro-glints
+  float capFade = 1.0 - smoothstep(10.0, 68.0, camDist);
+  vec2 capGrad = vec2(0.0);
+  if (capFade > 0.001) {
+    vec2 uv4 = vec2(dot(xz, wDir) * 5.6, dot(xz, wPerp) * 4.8) - vec2(uTime * 2.35, -uTime * 0.72);
+    capGrad = noiseGrad(uv4).yz * (0.032 * capFade);
+  }
+
   // Combine gradients and rotate back to world XZ
-  vec2 localGrad = n1.yz * 0.11 + n2.yz * 0.075 + n3.yz * 0.045;
+  vec2 localGrad = n1.yz * 0.115 + n2.yz * 0.08 + n3.yz * 0.048 + capGrad;
   vec2 worldGrad = wDir * localGrad.x + wPerp * localGrad.y;
 
   // Slightly calmer ripples in the sheltered flat-water lagoon
@@ -285,38 +293,44 @@ void main() {
   float NdotV = clamp(dot(N, V), 0.0, 1.0);
   float NdotL = clamp(dot(N, L), 0.0, 1.0);
 
-  // Beer-Lambert depth-based underwater color absorption
+  // Beer-Lambert depth-based underwater color absorption + wave-trough ambient occlusion
   float depth = max(vDepth, 0.0);
   vec3 beerTransmit = exp(-vec3(0.42, 0.14, 0.06) * depth);
   float shallowFactor = exp(-depth * 0.26);
-  vec3 waterBody = mix(uDeepColor, uShallowColor, clamp(shallowFactor, 0.0, 1.0));
+  float troughAO = smoothstep(-0.85, 0.55, vWaveHeight);
+  vec3 deepTrough = uDeepColor * vec3(0.56, 0.68, 0.90);
+  vec3 deepBody = mix(deepTrough, uDeepColor * 1.08, troughAO);
+  vec3 waterBody = mix(deepBody, uShallowColor, clamp(shallowFactor, 0.0, 1.0));
   // Subtle sandy seabed brightness bounce in very shallow water (< 2.5m)
   vec3 seabedBounce = uShallowColor * vec3(1.18, 1.15, 0.98) * beerTransmit * smoothstep(3.2, 0.0, depth);
-  vec3 refractedColor = waterBody * (0.38 + 0.62 * NdotL) + seabedBounce * (0.28 + 0.45 * L.y);
+  vec3 refractedColor = waterBody * (0.30 + 0.70 * NdotL) * (0.72 + 0.28 * troughAO) + seabedBounce * (0.28 + 0.45 * L.y);
 
-  // Subsurface Scattering (SSS): translucent emerald-turquoise glow through backlit / thin crests
+  // Subsurface Scattering (SSS): luminous emerald-turquoise glow through backlit / pinched crests
   vec3 sssHalf = normalize(-L + N * 0.42);
-  float backLight = pow(clamp(dot(V, sssHalf), 0.0, 1.0), 3.2);
-  float thinCrest = smoothstep(-0.05, 1.05, vWaveHeight) * (0.45 + 0.55 * (1.0 - baseN.y));
-  float sssMask = (backLight * 0.85 + 0.22 * NdotL) * thinCrest * smoothstep(0.02, 0.45, L.y);
-  vec3 sssTint = mix(uShallowColor, vec3(0.07, 0.92, 0.72), 0.55);
-  refractedColor += sssTint * uSunColor * sssMask * 0.85;
+  float backLight = pow(clamp(dot(V, sssHalf), 0.0, 1.0), 3.0);
+  float crestPinch = smoothstep(0.95, 0.30, vJacobian);
+  float thinCrest = smoothstep(-0.08, 0.95, vWaveHeight) * (0.42 + 0.45 * (1.0 - baseN.y) + 0.38 * crestPinch);
+  float sssMask = (backLight * 0.88 + 0.24 * NdotL) * thinCrest * smoothstep(0.02, 0.45, L.y);
+  vec3 sssTint = mix(uShallowColor, vec3(0.05, 0.95, 0.74), 0.62);
+  refractedColor += sssTint * uSunColor * sssMask * 1.05;
 
-  // Analytical sky reflection via Schlick Fresnel (F0 = 0.02)
+  // Analytical sky reflection via Schlick Fresnel (clamped for grazing wave micro-masking)
   vec3 R = reflect(-V, N);
   float reflUp = clamp(R.y, 0.0, 1.0);
   vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, pow(reflUp, 0.55));
   float sunReflGlow = pow(max(dot(R, L), 0.0), 12.0);
   skyRefl += uSunColor * sunReflGlow * 0.35;
 
-  float fresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
+  float fresnel = clamp(0.02 + 0.94 * pow(1.0 - NdotV, 5.0), 0.02, 0.86);
   vec3 surfaceColor = mix(refractedColor, skyRefl, fresnel);
 
-  // Dual-lobe GGX sun specular glints (sharp diamond sparkles + soft golden sun path)
-  float specTight = ggxSpecular(N, V, L, 0.048) * 1.45;
-  float specBroad = ggxSpecular(N, V, L, 0.19) * 0.38;
+  // Tri-lobe GGX sun specular glints (crisp capillary diamonds + tight sparkle + soft sun path)
+  float glintFade = 1.0 - smoothstep(25.0, 260.0, camDist);
+  float specGlint = ggxSpecular(N, V, L, 0.026) * 1.35 * glintFade;
+  float specTight = ggxSpecular(N, V, L, 0.052) * 1.35;
+  float specBroad = ggxSpecular(N, V, L, 0.19) * 0.36;
   float sunVis = smoothstep(0.0, 0.12, L.y);
-  surfaceColor += uSunColor * (specTight + specBroad) * NdotL * sunVis * (0.35 + 0.65 * fresnel);
+  surfaceColor += uSunColor * (specGlint + specTight + specBroad) * NdotL * sunVis * (0.38 + 0.62 * fresnel);
 
   // --- Organic lacy whitewater foam ---
   vec2 foamDrift = uWindDir * (uTime * 0.28);
@@ -383,8 +397,13 @@ void main() {
   float foamDistFade = 1.0 - smoothstep(260.0, 950.0, camDist);
   float totalFoam = clamp((crestFoam * 0.9 + shoreFoam * 0.92 + reefFoam * 0.88 + wakeFoam) * foamDistFade, 0.0, 1.0);
 
+  // Submerged aerated turquoise-bubble underlayer for organic foam transitions
+  float bubbleUnder = smoothstep(0.06, 0.42, totalFoam) * (1.0 - smoothstep(0.52, 0.88, totalFoam));
+  vec3 aeratedColor = mix(uShallowColor, vec3(0.45, 0.92, 0.90), 0.45) * (0.55 + 0.45 * NdotL);
+  surfaceColor = mix(surfaceColor, aeratedColor, bubbleUnder * 0.48);
+
   vec3 foamLit = mix(uSkyHorizon * 0.78, vec3(0.97, 0.98, 1.0) * (0.72 + 0.35 * uSunColor), 0.45 + 0.55 * NdotL);
-  surfaceColor = mix(surfaceColor, foamLit, totalFoam);
+  surfaceColor = mix(surfaceColor, foamLit, smoothstep(0.14, 0.86, totalFoam));
 
   // Smooth atmospheric horizon haze matching the sky horizon
   float fogFactor = 1.0 - exp(-pow(camDist * 0.00142, 1.65));
